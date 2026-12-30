@@ -7,7 +7,6 @@ import contextlib
 import mimetypes
 import os
 import signal
-import time
 from pathlib import Path
 
 from ..db import new_id
@@ -71,8 +70,9 @@ def register(reg: Registry) -> None:
               "Non-interactive: pass -y style flags. Use background=true for commands that outlive the call and "
               "systemd or launchd for services that must survive a restart.",
               params(["command"], command="The command", cwd="Working directory",
-                     timeout_s={**INT, "description": "Default 600, maximum 14400"}, background={"type": "boolean"}))
-    async def shell(ctx, command, cwd="", timeout_s=600, background=False):
+                     timeout_s={**INT, "description": "Maximum 14400"}, background={"type": "boolean"}), owner_only=True)
+    async def shell(ctx, command, cwd="", timeout_s=0, background=False):
+        timeout_s = timeout_s or ctx.app.cfg.get("tools.shell_timeout_s")
         directory = resolve(ctx, cwd) if cwd else ctx.app.cfg.workspace
         ctx.app.db.audit(f"agent:{ctx.agent}", "shell", f"[{ctx.task_id}] {command}")
         if background:
@@ -88,7 +88,7 @@ def register(reg: Registry) -> None:
         return ToolResult(f"exit {code}\n{output}", ok=code == 0)
 
     @reg.tool("read_file", "host", "Read a text file with line numbers.",
-              params(["path"], path="File path", offset={**INT, "description": "First line, from 1"}, limit={**INT, "description": "Default 800"}))
+              params(["path"], path="File path", offset={**INT, "description": "First line, from 1"}, limit={**INT, "description": "Default 800"}), owner_only=True)
     async def read_file(ctx, path, offset=1, limit=800):
         p = resolve(ctx, path)
         text = await asyncio.to_thread(p.read_text, "utf-8", "replace")
@@ -99,7 +99,7 @@ def register(reg: Registry) -> None:
         return "\n".join(f"{first + i}\t{ln}" for i, ln in enumerate(part)) + more
 
     @reg.tool("write_file", "host", "Create or overwrite a file. Parent directories are created.",
-              params(["path", "content"], path="File path", content="Full content"))
+              params(["path", "content"], path="File path", content="Full content"), owner_only=True)
     async def write_file(ctx, path, content):
         p = resolve(ctx, path)
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -110,7 +110,7 @@ def register(reg: Registry) -> None:
 
     @reg.tool("edit_file", "host", "Replace exact text in a file. old_text must be unique unless replace_all is true.",
               params(["path", "old_text", "new_text"], path="File path", old_text="Exact text to find",
-                     new_text="Replacement", replace_all={"type": "boolean"}))
+                     new_text="Replacement", replace_all={"type": "boolean"}), owner_only=True)
     async def edit_file(ctx, path, old_text, new_text, replace_all=False):
         p = resolve(ctx, path)
         text = await asyncio.to_thread(p.read_text)

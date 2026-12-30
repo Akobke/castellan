@@ -6,6 +6,7 @@ import asyncio
 import getpass
 import json
 import sys
+import time
 from pathlib import Path
 
 from . import __version__
@@ -19,7 +20,6 @@ def _open() -> tuple[Config, Database]:
     db = Database(cfg.db_path)
     db.migrate()
     cfg.db_path.chmod(0o600)
-    cfg.set_overrides(db.setting("config.overrides", {}))
     return cfg, db
 
 
@@ -42,11 +42,29 @@ def main(argv: list[str] | None = None) -> None:
     doctor.add_argument("--json", action="store_true")
     password = sub.add_parser("set-password", help="set the dashboard password")
     password.add_argument("--stdin", action="store_true", help="read it from standard input")
-    secret = sub.add_parser("set-secret", help="store a secret in .env (value from a prompt or standard input)")
-    secret.add_argument("name", choices=["DISCORD_TOKEN", "OPENROUTER_API_KEY"])
-    setting = sub.add_parser("config", help="show or change a setting")
-    setting.add_argument("path", nargs="?")
-    setting.add_argument("value", nargs="?", help="JSON value, or plain text")
+    secret = sub.add_parser("set-secret", help="store a credential (value from a prompt or standard input)")
+    secret.add_argument("name", choices=["DISCORD_TOKEN", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY"])
+    owner = sub.add_parser("set-owner", help="set the Discord user ID that owns this agent")
+    owner.add_argument("id")
+    sub.add_parser("discord-invite", help="print the link that invites the bot with the permissions it needs")
+    billing = sub.add_parser("api-billing", help="Anthropic API billing, which is off unless you enable it")
+    billing.add_argument("action", choices=["status", "enable", "disable"])
+    config = sub.add_parser("config", help="read, change, check and move the configuration").add_subparsers(dest="action", required=True)
+    config.add_parser("status", help="folder, problems and every setting that differs from its default")
+    config.add_parser("validate", help="check every file without applying anything")
+    for name, text in (("get", "show a value and where it comes from"), ("set", "change a value in its file"), ("unset", "return to the default")):
+        one = config.add_parser(name, help=text)
+        one.add_argument("path", help="section.key, for example routing.default")
+        if name == "set":
+            one.add_argument("value", help="JSON, or plain text")
+    versions = config.add_parser("versions", help="stored versions of a file")
+    versions.add_argument("file")
+    back = config.add_parser("restore", help="go back to a stored version of a file")
+    back.add_argument("file")
+    back.add_argument("version")
+    out = config.add_parser("export", help="write the configuration to an archive, without credentials")
+    out.add_argument("file", type=Path, nargs="?")
+    config.add_parser("import", help="apply an exported configuration").add_argument("file", type=Path)
     task = sub.add_parser("task", help="queue a task for the running agent")
     task.add_argument("objective")
     task.add_argument("--role", default="general")
@@ -55,6 +73,7 @@ def main(argv: list[str] | None = None) -> None:
     tasks.add_argument("--state", default="")
     back = sub.add_parser("backup", help="write a backup archive")
     back.add_argument("--with-secrets", action="store_true")
+    back.add_argument("--with-artifacts", action="store_true", help="include generated and uploaded files")
     rest = sub.add_parser("restore", help="restore a backup archive (service must be stopped)")
     rest.add_argument("archive", type=Path)
     exp = sub.add_parser("export", help="write all data as JSON")
@@ -94,7 +113,7 @@ def _dispatch(args) -> int | None:
     cfg, db = _open()
     try:
         if args.command == "init":
-            print(f"Ready: {cfg.home}")
+            print(f"Configuration: {cfg.config_dir}\nData:          {cfg.home}\nLogs:          {cfg.log_dir}")
         elif args.command == "set-password":
             from .web.auth import hash_password
 
@@ -110,6 +129,16 @@ def _dispatch(args) -> int | None:
             print("Stored.")
         elif args.command == "config":
             _config(cfg, db, args)
+        elif args.command == "set-owner":
+            if not args.id.isdigit():
+                raise ValueError("this must be your numeric user ID, not a name: in Discord, turn on Developer Mode, right-click your name and copy the ID")
+            cfg.configure({"access.owner_id": int(args.id)}, "cli")
+            db.audit("cli", "config.change", "access.owner_id")
+            print(f"Owner set to {args.id}.")
+        elif args.command == "discord-invite":
+            _invite(cfg)
+        elif args.command == "api-billing":
+            _billing(cfg, db, args.action)
         elif args.command == "task":
             _queue(cfg, db, args)
         elif args.command == "tasks":
@@ -119,7 +148,7 @@ def _dispatch(args) -> int | None:
         elif args.command == "backup":
             from . import backup
 
-            print(backup.create(cfg, args.with_secrets))
+            print(backup.create(cfg, args.with_secrets, include_artifacts=args.with_artifacts))
         elif args.command == "export":
             from . import backup
 
@@ -140,20 +169,88 @@ def _dispatch(args) -> int | None:
     return None
 
 
-def _config(cfg: Config, db: Database, args) -> None:
+def _invite(cfg: Config) -> None:
+    import base64
+
+    from .discord_workspace import PERMISSIONS, invite_url
+
+    token = cfg.secrets.get("DISCORD_TOKEN")
+    if not token:
+        raise ValueError("store the bot token first: castellan set-secret DISCORD_TOKEN")
+    head = token.split(".")[0]
+    ident = int(base64.b64decode(head + "=" * (-len(head) % 4)))  # a token starts with the application's ID
+    print(invite_url(ident, int(cfg.get("discord.guild_id") or 0)))
+    print("\nPermissions requested (never Administrator):")
+    for name, why in PERMISSIONS.items():
+        print(f"  {name.replace('_', ' '):<26} {why}")
+
+
+def _billing(cfg: Config, db: Database, action: str) -> None:
+    from .access import OWNER
     from .app import App
 
-    if not args.path:
-        print(json.dumps(cfg.data, indent=2))
-    elif args.value is None:
-        print(json.dumps(cfg.get(args.path), indent=2))
+    app = App(cfg, db)
+    if action == "disable":
+        print(app.disable_api_billing(OWNER, "cli"))
+    elif action == "enable":
+        if not cfg.secrets.get("ANTHROPIC_API_KEY"):
+            raise ValueError("store a key first: castellan set-secret ANTHROPIC_API_KEY")
+        print("The Anthropic API is billed per token to your Console account, separately from your Claude plan.")
+        print(f"Limits: ${cfg.get('anthropic.run_limit_usd')} per run, ${cfg.get('anthropic.daily_limit_usd')} per day, ${cfg.get('anthropic.monthly_limit_usd')} per month.")
+        if input("Type 'enable' to allow it: ").strip() != "enable":
+            print("Nothing changed.")
+            return
+        print(app._api_billing("cli"))
     else:
-        try:
-            value = json.loads(args.value)
-        except ValueError:
-            value = args.value
-        App(cfg, db).configure({args.path: value}, "cli")
-        print("Saved." + (" Restart the service to apply it." if _running(cfg) else ""))
+        state = app.providers["anthropic"].authorization()
+        print("on" if state else "off")
+
+
+def _config(cfg: Config, db: Database, args) -> None:
+    from . import backup
+
+    done: list[str] = []
+    if args.action == "validate":
+        problems = cfg._build({f: cfg.read(f) for f in cfg.file_names()})[1]
+        for p in problems:
+            print(f"{p['file']}: {p['message']}")
+        if problems:
+            raise ValueError(f"{len(problems)} problem(s)")
+        print("Every configuration file is valid.")
+    elif args.action == "status":
+        print(f"Configuration: {cfg.config_dir}\nData:          {cfg.home}\nLogs:          {cfg.log_dir}")
+        for p in cfg.problems:
+            print(f"PROBLEM {p['file']}: {p['message']}")
+        for d in cfg.describe():
+            if d["overridden"]:
+                print(f"{d['path']} = {json.dumps(d['value'])}  ({d['source']}{', needs a restart' if d['restart'] else ''})")
+    elif args.action == "get":
+        if cfg.get(args.path) is None:
+            raise ValueError(f"unknown setting: {args.path}")
+        print(json.dumps(cfg.get(args.path), indent=2))
+        print(f"from {cfg.source(args.path)}", file=sys.stderr)
+    elif args.action in ("set", "unset"):
+        value = None
+        if args.action == "set":
+            try:
+                value = json.loads(args.value)
+            except ValueError:
+                value = args.value
+        done = cfg.configure({args.path: value}, "cli")
+        print("Saved. A running agent picks it up within seconds.")
+    elif args.action == "versions":
+        for v in cfg.versions(args.file):
+            print(f"{v['id']}  {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(v['created']))}")
+    elif args.action == "restore":
+        done = cfg.save(args.file, cfg.version_text(args.file, args.version), "cli")
+        print("Restored.")
+    elif args.action == "export":
+        print(backup.export_config(cfg, args.file))
+    elif args.action == "import":
+        done = backup.import_config(cfg, args.file, "cli")
+        print("Imported. Changed: " + (", ".join(done) or "nothing"))
+    if done:
+        db.audit("cli", "config.change", ", ".join(done))
 
 
 def _queue(cfg: Config, db: Database, args) -> None:

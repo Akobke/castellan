@@ -8,7 +8,7 @@ import pytest
 
 from castellan import backup, db as dbmod
 from castellan.config import Config
-from castellan.db import Database
+from castellan.db import MIGRATIONS, Database
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -22,7 +22,7 @@ def test_migrations_are_atomic_and_refuse_newer_schemas(tmp_path, monkeypatch):
         db.migrate()
     db.close()
     db = Database(tmp_path / "x.db")
-    assert db.scalar("PRAGMA user_version") == 1 and db.scalar("SELECT COUNT(*) FROM sqlite_master") == before
+    assert db.scalar("PRAGMA user_version") == len(MIGRATIONS) and db.scalar("SELECT COUNT(*) FROM sqlite_master") == before
     db.execute("PRAGMA user_version=99")
     with pytest.raises(RuntimeError, match="newer"):
         db.migrate()
@@ -66,9 +66,9 @@ async def test_backup_and_restore_round_trip(make_app, home):
     app.db.close()
     safety = backup.restore(Config(home), archive)
     assert safety.exists()
-    db = Database(home / "castellan.db")
+    db = Database(home / "data/castellan.db")
     assert db.scalar("SELECT content FROM memories") == "Keep me"
-    assert "topsecret" in (home / ".env").read_text()
+    assert "topsecret" in (home / "data/secrets/castellan.env").read_text()
     assert "Keep me" in json.loads(backup.export(Config(home)))["memories"][0]["content"]
 
 
@@ -129,15 +129,15 @@ async def test_an_update_that_never_starts_is_undone(make_app, source, home):
     dev = app.selfdev
     dev.source = source
     ident = (await dev.start()).split()[1]
-    (home / "dev" / ident / "code.py").write_text("VALUE = 3\n")
+    (home / "data/dev" / ident / "code.py").write_text("VALUE = 3\n")
     await dev.propose(ident, "Crashes on start")
     await dev.apply("owner")
     app.db.execute("PRAGMA user_version=42")  # as if the update had migrated the database
     app.db.close()
-    outputs = [subprocess.run([sys.executable, home / "run/bootguard.py"], capture_output=True, text=True).stderr for _ in range(4)]
+    outputs = [subprocess.run([sys.executable, home / "data/run/bootguard.py"], capture_output=True, text=True).stderr for _ in range(4)]
     assert "pending" in outputs[2] and "rolled_back" in outputs[3]
     assert "VALUE = 1" in (source / "code.py").read_text()
-    assert Database(home / "castellan.db").scalar("PRAGMA user_version") == 1
+    assert Database(home / "data/castellan.db").scalar("PRAGMA user_version") == len(MIGRATIONS)
 
 
 def test_cli_and_doctor(home):
@@ -146,9 +146,9 @@ def test_cli_and_doctor(home):
     assert run("init").returncode == 0
     assert run("set-password", "--stdin", stdin="a long password\n").returncode == 0
     assert run("set-password", "--stdin", stdin="short\n").returncode == 1
-    assert run("config", "limits.max_turns", "9").returncode == 0
-    assert run("config", "limits.max_turns").stdout.strip() == "9"
+    assert run("config", "set", "limits.max_turns", "9").returncode == 0
+    assert run("config", "get", "limits.max_turns").stdout.strip() == "9"
     assert "Queued" in run("task", "do something").stdout
-    run("config", "claude.command", "/nonexistent/claude")
+    run("config", "set", "claude.command", "/nonexistent/claude")
     results = {r["check"]: r for r in json.loads(run("doctor", "--json").stdout)}
     assert results["Provider claude"]["status"] == "fail" and results["Database"]["status"] == "ok" and results["Dashboard password" if "Dashboard password" in results else "Database"]

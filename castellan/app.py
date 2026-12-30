@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import mimetypes
 import os
 import signal
@@ -10,20 +11,26 @@ import time
 from pathlib import Path
 
 from . import __version__, log
+from .access import OWNER, Access, Principal, from_key
+from .approvals import Approvals
 from .browser import Browser
 from .bus import Bus
-from .config import Config, merge, validate_override
+from .config import Config, ConfigError
+from .conversations import Conversations, Projects, slugify
 from .db import Database, new_id
-from .heartbeat import STANDING, Heartbeat
+from .heartbeat import Heartbeat
 from .mcp import McpServer
 from .memory import Memory
+from .notify import Notifier
 from .orchestrator import Orchestrator
+from .overrides import Overrides
 from .providers import build
 from .routing import Router
 from .scheduler import Scheduler
 from .selfdev import SelfDev
 from .skills import Skills
-from .tools import host, platform as platform_tools
+from .surface import Surface, SurfaceError
+from .tools import host, platform as platform_tools, workspace as workspace_tools
 from .tools.registry import Registry, safe_name
 
 logger = log.get("app")
@@ -35,11 +42,19 @@ class App:
         self.cfg, self.db, self.bus = cfg, db, Bus()
         self.started = time.time()
         self.providers = providers if providers is not None else build(cfg, db)
-        self.router = Router(cfg, db, self.providers, self.bus)
+        self.access = Access(cfg, db)
+        self.overrides = Overrides(cfg, db)
+        self.router = Router(cfg, db, self.providers, self.bus, self.access)
         self.registry = Registry()
         host.register(self.registry)
         platform_tools.register(self.registry)
-        self.memory = Memory(cfg, db, self.router, self.bus)
+        workspace_tools.register(self.registry)
+        self.memory = Memory(cfg, db, self.router, self.bus, self.access)
+        self.conversations = Conversations(self)
+        self.projects = Projects(self)
+        self.notifier = Notifier(self)
+        self.approvals = Approvals(self)
+        self.surface: Surface = Surface()
         self.skills = Skills(cfg, db, self.registry, self.bus)
         self.browser = Browser(cfg, self.bus)
         self.mcp = McpServer()
@@ -52,6 +67,12 @@ class App:
         self._stop = asyncio.Event()
         self._restart = False
         self._alerted: dict[str, float] = {}
+        self.approvals.on("enable_api_billing", lambda p, actor: self._api_billing(actor))
+        self.approvals.on("metered_provider", self._use_metered)
+        self.approvals.on("self_update", self._install_update)
+        self.approvals.on("delete_channel", lambda p, actor: self.surface.manage("delete", p["channel_id"]))
+        self.approvals.on("archive_project", lambda p, actor: workspace_tools.archive_project(self, p["project"], actor))
+        self.approvals.on("archive_conversation", lambda p, actor: workspace_tools.archive_conversation(self, p["conversation"], actor))
 
     @classmethod
     def create(cls, home: Path | None = None, **kwargs) -> "App":
@@ -60,140 +81,297 @@ class App:
         db = Database(cfg.db_path)
         db.migrate()
         os.chmod(cfg.db_path, 0o600)
-        cfg.set_overrides(db.setting("config.overrides", {}))
         log.register_secrets(cfg.secrets.values())
         return cls(cfg, db, **kwargs)
 
     # Settings
-    def configure(self, changes: dict, actor: str) -> None:
-        """Apply {"dotted.path": value} overrides, all or nothing."""
-        overrides = self.db.setting("config.overrides", {})
-        for path, value in changes.items():
-            validate_override(path, value)
-            node: dict = {}
-            leaf = node
-            parts = path.split(".")
-            for part in parts[:-1]:
-                leaf = leaf.setdefault(part, {})
-            leaf[parts[-1]] = value
-            if isinstance(value, dict):  # maps are replaced, not merged, so entries can be removed
-                target = overrides
-                for part in parts[:-1]:
-                    target = target.setdefault(part, {})
-                target[parts[-1]] = value
-            else:
-                overrides = merge(overrides, node)
-        self.db.set_setting("config.overrides", overrides)
-        self.cfg.set_overrides(overrides)
+    def configure(self, changes: dict, actor: str) -> list[str]:
+        """Change configuration files: {"section.key": value}, all or nothing."""
+        changed = self.cfg.configure(changes, actor)
+        self._reloaded(changed, actor)
+        return changed
+
+    def reload(self, actor: str = "file") -> list[str]:
+        changed = self.cfg.reload(actor)
+        self._reloaded(changed, actor)
+        return changed
+
+    def _reloaded(self, changed: list[str], actor: str) -> None:
         self.router._health.clear()
         for provider in self.providers.values():
             if hasattr(provider, "_cache"):
                 provider._cache = (0, [])
-        self.db.audit(actor, "settings.change", ", ".join(f"{k}={v}" for k, v in changes.items()))
-        self.bus.publish("settings.changed", keys=list(changes))
+        if changed:
+            self.db.audit(actor, "config.change", ", ".join(changed))
+            self.bus.publish("settings.changed", keys=changed)
 
-    def set_model(self, ref: str, actor: str) -> str:
-        if ref != "auto":
-            provider, _, model = ref.partition("/")
-            if provider not in self.providers or provider == "local":
-                raise ValueError(f"unknown provider '{provider}'; use auto, claude, ollama/<model> or openrouter/<model>")
-            ref = f"{provider}/{model or ('default' if provider == 'claude' else 'auto')}"
-        self.configure({"routing.override": ref}, actor)
+    async def _watch_config(self) -> None:
+        """Pick up edits to the configuration folder. An invalid one changes nothing and is reported once."""
+        while True:
+            await asyncio.sleep(2)
+            try:
+                if self.cfg.changed():
+                    await asyncio.sleep(0.5)  # let an editor finish writing
+                    log.event(logger, "configuration reloaded", changed=self.reload())
+            except ConfigError as exc:
+                log.event(logger, "configuration rejected", problems=str(exc)[:500])
+                self.db.audit("file", "config.rejected", str(exc))
+                self.notify("The running configuration stays as it was. Fix the file and it is applied by itself.\n"
+                            + "\n".join(f"- `{p['file']}`: {p['message']}" for p in exc.problems), title="Configuration not applied", severity="high")
+            except Exception:
+                logger.exception("configuration watch failed")
+
+    def model_ref(self, ref: str) -> str:
+        ref = ref.strip()
+        if ref in ("", "auto"):
+            return "auto"
+        provider, _, model = ref.partition("/")
+        if provider not in self.providers or provider == "local":
+            raise ValueError(f"unknown provider '{provider}'; use auto, claude, ollama/<model>, openrouter/<model> or anthropic/<model>")
+        return f"{provider}/{model or ('default' if provider in ('claude', 'anthropic') else 'auto')}"
+
+    def set_model(self, ref: str, actor: str, who: Principal = OWNER, scope: str = "global", seconds: float | None = None) -> str:
+        """Scope is global, or conversation:<id>, project:<id> or task:<id>. Only the owner changes the global default."""
+        ref = self.model_ref(ref)
+        provider = ref.partition("/")[0]
+        if refused := self.access.provider(who, provider) if ref != "auto" else "":
+            raise ValueError(f"{provider}: {refused}")
+        if provider == "anthropic" and not self.providers["anthropic"].authorization():
+            raise ValueError("API billing is off. The owner can enable it with /provider-enable-api.")
+        if scope == "global":
+            self.access.require_owner(who, "change the global model")
+            if seconds:
+                raise ValueError("a temporary switch needs a conversation, project or task")
+            self.configure({"routing.default": ref}, actor)
+        else:
+            self.overrides.set(scope, "routing.default", ref, actor, seconds)
         return ref
 
-    # Conversations
-    def conversation(self, channel: str, external_id: str, title: str = "") -> dict:
-        now = time.time()
-        self.db.execute("INSERT INTO conversations(id, channel, external_id, title, created, updated) VALUES(?,?,?,?,?,?) "
-                        "ON CONFLICT(channel, external_id) DO UPDATE SET updated=excluded.updated", (new_id("c"), channel, external_id, title, now, now))
-        return self.db.one("SELECT * FROM conversations WHERE channel=? AND external_id=?", (channel, external_id))
+    # API billing: request -> explanation -> the owner's confirmation -> recorded authorization
+    def request_api_billing(self, who: Principal, actor: str) -> dict:
+        self.access.require_owner(who, "enable API billing")
+        if not self.cfg.secrets.get("ANTHROPIC_API_KEY"):
+            raise ValueError("No Anthropic API key is stored. Run `castellan set-secret ANTHROPIC_API_KEY` on the host, or set it in the dashboard, then try again.")
+        get = self.cfg.get
+        return self.approvals.request("enable_api_billing", "Anthropic API billing", (
+            "The Anthropic API is billed per token to your Console account, separately from your Claude plan.\n"
+            f"Limits: ${get('anthropic.run_limit_usd'):.2f} per run, ${get('anthropic.daily_limit_usd'):.2f} per day, ${get('anthropic.monthly_limit_usd'):.2f} per month.\n"
+            "After you approve, it is still used only where you select an `anthropic/...` model. Nothing switches to it by itself. "
+            "You can turn it off at any time with /provider-disable-api."), {}, actor)
 
-    def receive(self, conversation: dict, text: str, attachments: list[dict] | None = None) -> dict:
-        """An authenticated owner message. Stores it and queues a chat task in one transaction."""
+    def _api_billing(self, actor: str) -> str:
+        self.providers["anthropic"].authorize(actor)
+        self.router._health.clear()
+        return "API billing is on. Select it with a model such as `anthropic/default`; everything else keeps using your plan."
+
+    def disable_api_billing(self, who: Principal, actor: str) -> str:
+        self.access.require_owner(who, "change API billing")
+        self.providers["anthropic"].revoke(actor)
+        if str(self.cfg.get("routing.default")).startswith("anthropic"):
+            self.configure({"routing.default": None}, actor)
+        self.db.execute("DELETE FROM overrides WHERE path='routing.default' AND value LIKE '\"anthropic%'")
+        self.router._health.clear()
+        return "API billing is off. Work continues on your plan and the other providers."
+
+    def _use_metered(self, payload: dict, actor: str) -> str:
+        task = self.orchestrator.get(payload["task"])
+        self.orchestrator.set(task, model_pref=payload["model"])
+        if task["state"] == "waiting" and task["wait_reason"] != "question":
+            self.orchestrator.resume(task["id"], actor)
+        return f"`{task['id']}` continues with {payload['model']}."
+
+    async def _install_update(self, payload: dict, actor: str) -> str:
+        message = await self.selfdev.apply(actor)
+        asyncio.get_running_loop().call_later(2, lambda: self.request_stop(restart=True))
+        return message
+
+    # Conversations
+    def principal(self, task: dict) -> Principal:
+        name = "" if task["creator"] == "owner" else self.db.scalar("SELECT author_name FROM messages WHERE author=? ORDER BY id DESC LIMIT 1", (task["creator"],))
+        return from_key(task["creator"], name or "")
+
+    def conversation(self, channel: str, external_id: str, title: str = "") -> dict:
+        """The owner's conversation in a private place."""
+        return self.conversations.open(channel, external_id, title, kind="dashboard" if channel == "dashboard" else "dm")
+
+    def receive(self, conversation: dict, text: str, attachments: list[dict] | None = None, who: Principal = OWNER, external_id: str = "") -> dict:
+        """A message from someone the access layer let through. Stores it and queues a chat task in one transaction."""
         text = text.strip() or "(see the attached files)"
+        self.access.check_quota(who)
         with self.db.tx():
-            task = self.orchestrator.submit(text, kind="chat", conversation_id=conversation["id"], attachments=attachments)
-            self.db.insert("messages", conversation_id=conversation["id"], role="user", content=text, attachments=attachments or [],
-                           task_id=task["id"], created=time.time())
+            task = self.orchestrator.submit(text, kind="chat", conversation_id=conversation["id"], attachments=attachments, creator=who.key)
+            self.conversations.message(conversation, "user", text, who.key, who.name, attachments, task["id"], external_id=external_id)
+            for item in attachments or []:
+                self.db.update("artifacts", {"id": item["id"]}, conversation_id=conversation["id"], project_id=conversation["project_id"])
         return task
 
+    async def start_task(self, who: Principal, objective: str, conv: dict | None, thread: bool = True, **options) -> dict:
+        """Start background work. In a server channel it gets its own thread, so the channel stays readable."""
+        self.access.check_quota(who, background=True)
+        task = self.orchestrator.submit(objective, conversation_id=conv["id"] if conv else None, creator=who.key, **options)
+        if conv and thread and conv["channel"] == "discord" and conv["kind"] == "channel" and self.cfg.get("discord.task_threads") and self.surface.connected():
+            try:
+                private = not who.owner and self.cfg.get("discord.private_member_threads") and conv["visibility"] == "private"
+                kind = "research" if task["role"] == "researcher" else "ops" if task["role"] == "devops" else "task"
+                name = self.channel_name(kind, task["title"])
+                channel = conv["external_id"].partition(":")[0]
+                ident = await self.surface.create_thread(channel, name, f"**Objective:** {objective[:1500]}\nTask `{task['id']}`. I report progress and the result here.",
+                                                         member_id=who.id, private=private)
+                place = self.conversations.open("discord", ident, task["title"], "thread", who.key, "private" if private else conv["visibility"], conv["guild_id"],
+                                                channel, conv["project_id"], objective[:500])
+                self.conversations.message(place, "user", objective, who.key, who.name)
+                self.conversations.update(conv, related=[place["id"], *conv["related"]][:10])
+                self.orchestrator.set(task, conversation_id=place["id"])
+            except SurfaceError as exc:
+                log.event(logger, "no thread for the task", task=task["id"], reason=str(exc))
+        return task
+
+    def channel_name(self, kind: str, title: str) -> str:
+        return self.cfg.get("workspace.naming")[kind].format(slug=slugify(title))[:90]
+
     def reset_conversation(self, conversation: dict) -> None:
-        """Start over: the next message gets no history. Long-term memory stays."""
-        self.db.execute("DELETE FROM messages WHERE conversation_id=?", (conversation["id"],))
-        self.db.update("conversations", {"id": conversation["id"]}, provider_session=None, session_model=None, session_synced=0)
+        """Start over: the next message gets no history. The record and long-term memory stay."""
+        last = self.db.scalar("SELECT MAX(id) FROM messages WHERE conversation_id=?", (conversation["id"],)) or 0
+        self.db.update("conversations", {"id": conversation["id"]}, provider_session=None, session_model=None, session_synced=last, history_from=last)
+        self.conversations.event(conversation, "fresh_start")
 
     # Delivery
-    def reply(self, task: dict, text: str, store: bool = True, model: str = "") -> int | None:
-        """Deliver a task's outcome to where it came from, or to the owner's default channel."""
-        text = log.redact(text)
-        if not task["conversation_id"]:
-            self.notify(text, title=task["title"], task=task)
+    def reply(self, task: dict, text: str, store: bool = True, model: str = "", note: str = "") -> int | None:
+        """Deliver a task's outcome to where it came from, or to the owner."""
+        text, chat = log.redact(text), task["kind"] == "chat"
+        event = "scheduled" if task["job_id"] else "task_failed" if task["state"] == "failed" else "task_completed"
+        conv = self.conversations.get(task["conversation_id"]) if task["conversation_id"] else None
+        if not conv:
+            if task["creator"] == "owner":
+                self.notify(text, title=task["title"], task=task, event=event, severity="high" if task["state"] == "failed" else "normal")
             return None
-        conv = self.db.one("SELECT * FROM conversations WHERE id=?", (task["conversation_id"],))
         message_id = None
         if store:
-            content = text if task["kind"] == "chat" else f"[Task {task['id']} \"{task['title']}\" is {task['state']}]\n{text}"
-            message_id = self.db.insert("messages", conversation_id=conv["id"], role="assistant", content=content, task_id=task["id"],
-                                        model=model or task["model_used"], created=time.time())
-        if conv["channel"] == "discord":
-            self._outbox(conv["external_id"], {"text": text, "title": "" if task["kind"] == "chat" else task["title"], "task_id": task["id"],
-                                               "kind": task["kind"], "state": task["state"]})
+            content = text if chat else f"[Task {task['id']} \"{task['title']}\" is {task['state']}]\n{text}"
+            message_id = self.conversations.message(conv, "assistant", content, "agent", task_id=task["id"], model=model or task["model_used"])
         self.bus.publish("chat.done", task_id=task["id"], conversation_id=conv["id"], text=text, kind=task["kind"], state=task["state"])
+        if not chat:
+            self.conversations.write(conv)
+        routes = ["thread"] if chat or task["creator"] != "owner" else self.cfg.get("notifications.routes")[event]
+        for route in routes:
+            if route == "thread" and conv["channel"] == "discord":
+                shown = text if chat or task["state"] != "completed" else f"Task completed. Here is the result.\n\n{text}"
+                self.notifier.queue(conv["external_id"], {"text": shown, "title": "" if chat else task["title"], "task_id": task["id"], "kind": task["kind"],
+                                                          "state": task["state"], "note": note}, private=task["creator"] == "owner")
+            elif route != "thread" and not (route == "dm" and conv["kind"] == "dm"):
+                link = self.surface.link(conv)
+                self.notifier.queue("" if route == "dm" else route, {"text": text[:600] + (f"\n{link}" if link else ""), "title": task["title"], "task_id": task["id"],
+                                                                     "kind": "notice", "state": task["state"]}, not_before=self.notifier.quiet_until())
         return message_id
 
-    def notify(self, text: str, title: str = "", conversation_id: str | None = None, task: dict | None = None) -> None:
-        """Queue a message for the owner. It stays queued until Discord accepts it."""
-        text, target = log.redact(text), ""
-        if conversation_id:
-            conv = self.db.one("SELECT * FROM conversations WHERE id=?", (conversation_id,))
-            if conv and conv["channel"] == "discord":
-                target = conv["external_id"]
-            elif conv:
-                self.db.insert("messages", conversation_id=conv["id"], role="assistant", content=text, created=time.time())
-        self._outbox(target, {"text": text, "title": title, "task_id": task["id"] if task else "", "kind": "notice", "state": task["state"] if task else ""})
-        self.bus.publish("notification", title=title, text=text)
+    def ask(self, task: dict, question: str) -> None:
+        """A background task needs an answer before it can go on."""
+        text = f"{question}\n-# Reply here, or use `/task` with id `{task['id']}` and your answer."
+        conv = self.conversations.get(task["conversation_id"]) if task["conversation_id"] else None
+        if conv:
+            self.conversations.message(conv, "assistant", f"[Task {task['id']} asks]\n{question}", "agent", task_id=task["id"])
+        self.notifier.send(text, title=f"Question about: {task['title']}", event="needs_input", severity="high", task=task)
 
-    def _outbox(self, target: str, payload: dict) -> None:
-        self.db.insert("outbox", channel="discord", target=target, payload=payload, created=time.time())
-        self.bus.publish("outbox")
+    async def report_wait(self, task: dict, exc) -> None:
+        """A provider cannot be used for now: say what happens, and offer a paid alternative if policy has one."""
+        name = {"claude": "Claude subscription", "anthropic": "Anthropic API", "openrouter": "OpenRouter", "ollama": "Ollama"}.get(exc.provider, "Model provider")
+        head = f"{name} usage limit reached." if exc.kind == "rate_limited" else f"{name} needs attention: {str(exc)[:300]}"
+        text = (f"{head} I've saved this task's progress and placed it in the waiting queue. I'll automatically resume when "
+                f"{exc.provider.title() or 'it'} becomes available again.")
+        if exc.kind == "rate_limited" and task["creator"] == "owner":
+            minutes = self.cfg.get("queue.retry_unknown_reset_s") // 60
+            text += f"\nThe limit resets <t:{int(exc.reset_at)}:R>." if exc.reset_at else f"\nNo reset time was reported. I check again every {minutes} minutes."
+        conv = self.conversations.get(task["conversation_id"]) if task["conversation_id"] else None
+        if conv:
+            self.conversations.message(conv, "assistant", text, "agent", task_id=task["id"])
+            if conv["channel"] == "discord":
+                self.notifier.queue(conv["external_id"], {"text": text, "title": "" if task["kind"] == "chat" else task["title"], "task_id": task["id"], "kind": "notice",
+                                                          "state": "waiting"}, private=task["creator"] == "owner")
+            self.bus.publish("chat.done", task_id=task["id"], conversation_id=conv["id"], text=text, kind="notice", state="waiting")
+        elif task["creator"] == "owner" and not self.cfg.get("queue.dm_summary"):
+            self.notify(text, title=task["title"], event="provider", task=task)
+        if self.cfg.get("queue.dm_summary") and not self.db.setting(f"queue.limit.{exc.provider}"):
+            self.db.set_setting(f"queue.limit.{exc.provider}", time.time())
+            self.notifier.send(f"{head} Work that depends on it is saved and waits. /queue shows what is affected.", title="Work is waiting", event="provider",
+                               severity="high" if exc.kind != "rate_limited" else "normal")
+        if task["kind"] != "chat" and task["creator"] == "owner":
+            for model in await self.router.approvable(task["category"] or "conversation", self.principal(task)):
+                self.approvals.request("metered_provider", f"Continue \"{task['title'][:60]}\" with {model}",
+                                       f"{head} {model} could continue task `{task['id']}` now. It costs money on your {model.partition('/')[0]} account, within your limits. "
+                                       "Decline to wait instead.", {"task": task["id"], "model": model}, f"task:{task['id']}", task)
+                break
+
+    def report_resume(self, task: dict, provider: str) -> None:
+        text = f"{provider.title()} is available again. I've resumed this task from its last checkpoint."
+        conv = self.conversations.get(task["conversation_id"]) if task["conversation_id"] else None
+        if conv and task["kind"] != "chat":
+            self.conversations.message(conv, "assistant", text, "agent", task_id=task["id"])
+            if conv["channel"] == "discord":
+                self.notifier.queue(conv["external_id"], {"text": text, "title": "", "task_id": task["id"], "kind": "notice", "state": "running"},
+                                    private=task["creator"] == "owner")
+        if self.db.setting(f"queue.limit.{provider}"):
+            self.db.set_setting(f"queue.limit.{provider}", None)
+            if self.cfg.get("queue.dm_summary"):
+                self.notifier.send(f"{provider.title()} is available again. Waiting work continues.", title="Work resumed", event="provider")
+
+    def notify(self, text: str, title: str = "", conversation_id: str | None = None, task: dict | None = None, event: str = "system",
+               severity: str = "normal", buttons: list | None = None) -> None:
+        """Queue a message. It stays queued until Discord accepts it."""
+        self.notifier.send(text, title, event, severity, conversation_id, task, buttons)
 
     def alert_once(self, key: str, text: str, every: float = 6 * 3600) -> None:
         if time.time() - self._alerted.get(key, 0) > every:
             self._alerted[key] = time.time()
-            self.notify(text, title="Attention needed")
+            self.notify(text, title="Attention needed", severity="high")
 
-    def add_artifact(self, path: Path, task_id: str | None, mime: str | None = None) -> str:
+    # Files
+    def add_artifact(self, path: Path, task: dict | None, mime: str | None = None, creator: str = "", project_id: str | None = None) -> str:
         ident = new_id("a")
-        self.db.insert("artifacts", id=ident, task_id=task_id, name=path.name, path=str(path),
+        self.db.insert("artifacts", id=ident, task_id=task["id"] if task else None, name=path.name, path=str(path), creator=creator or (task or {}).get("creator") or "owner",
+                       conversation_id=(task or {}).get("conversation_id"), project_id=project_id or (task or {}).get("project_id"),
                        mime=mime or mimetypes.guess_type(path.name)[0] or "application/octet-stream", created=time.time())
         return ident
 
-    def send_file(self, path: Path, caption: str, task: dict) -> None:
-        ident = self.add_artifact(path, task["root_id"])
-        root = self.orchestrator.get(task["root_id"])
-        conv = self.db.one("SELECT * FROM conversations WHERE id=?", (root["conversation_id"],)) if root["conversation_id"] else None
-        if conv and conv["channel"] != "discord":
-            self.db.insert("messages", conversation_id=conv["id"], role="assistant", content=caption or path.name, task_id=root["id"],
-                           attachments=[{"id": ident, "name": path.name, "path": str(path)}], created=time.time())
-            self.bus.publish("chat.file", conversation_id=conv["id"], artifact=ident, name=path.name)
-        else:
-            self._outbox(conv["external_id"] if conv else "", {"text": caption, "title": "", "task_id": root["id"], "kind": "file", "state": "", "file": str(path)})
+    def images(self, attachments: list[dict]) -> list[tuple[str, str]]:
+        """Attached pictures in the form models take, up to four."""
+        out = []
+        for item in attachments:
+            path = Path(item["path"])
+            if item.get("mime") in ("image/png", "image/jpeg", "image/gif", "image/webp") and path.is_file() and path.stat().st_size <= 5_000_000:
+                out.append((item["mime"], base64.b64encode(path.read_bytes()).decode()))
+        return out[:4]
 
-    def store_upload(self, name: str, data: bytes, mime: str | None) -> dict:
+    def send_file(self, path: Path, caption: str, task: dict) -> None:
+        root = self.orchestrator.get(task["root_id"])
+        ident = self.add_artifact(path, root)
+        conv = self.conversations.get(root["conversation_id"]) if root["conversation_id"] else None
+        if conv:
+            self.conversations.message(conv, "assistant", caption or path.name, "agent", attachments=[{"id": ident, "name": path.name, "path": str(path)}], task_id=root["id"])
+        if conv and conv["channel"] != "discord":
+            self.bus.publish("chat.file", conversation_id=conv["id"], artifact=ident, name=path.name)
+        elif conv or root["creator"] == "owner":
+            self.notifier.queue(conv["external_id"] if conv else "", {"text": caption, "title": "", "task_id": root["id"], "kind": "file", "state": "", "file": str(path)},
+                                private=root["creator"] == "owner")
+
+    def store_upload(self, name: str, data: bytes, mime: str | None, who: Principal = OWNER) -> dict:
+        """Keep an uploaded file. It is stored without execute permission and never run."""
         path = self.cfg.dir("artifacts") / f"{new_id()}-{safe_name(name)}"
         path.write_bytes(data)
+        path.chmod(0o600)
         kind = mime or mimetypes.guess_type(name)[0] or "application/octet-stream"
-        return {"id": self.add_artifact(path, None, kind), "name": name, "path": str(path), "mime": kind.split(";")[0]}
+        return {"id": self.add_artifact(path, None, kind, who.key), "name": name, "path": str(path), "mime": kind.split(";")[0]}
 
     # Lifecycle
     async def start(self, interfaces: bool = True) -> None:
-        if not self.heartbeat.file.exists():
-            self.heartbeat.file.write_text(STANDING)
         await self.mcp.start()
         await self.skills.start()
         recovered = self.orchestrator.recover()
         log.event(logger, "started", version=__version__, home=str(self.cfg.home), recovered_tasks=recovered)
+        if self.cfg.problems:
+            self.notify("These files are invalid, so I started with their last valid version:\n" + "\n".join(f"- `{p['file']}`: {p['message']}" for p in self.cfg.problems),
+                        title="Configuration problem", severity="high")
         self._spawn(self.orchestrator.loop(), "orchestrator")
+        self._spawn(self._watch_config(), "configuration")
         if interfaces:
             from .discord_bot import DiscordBot
             from .web.api import serve as serve_dashboard
@@ -201,9 +379,22 @@ class App:
             self._spawn(self.scheduler.loop(), "scheduler")
             self._spawn(self.heartbeat.loop(), "heartbeat")
             self._spawn(serve_dashboard(self), "dashboard")
-            self.discord = DiscordBot(self)
+            self.discord = self.surface = DiscordBot(self)
+            self._spawn(self._upkeep(), "upkeep")
             self._spawn(self.discord.run(), "discord")
             self._spawn(self._healthy_later(), "healthy")
+
+    async def _upkeep(self) -> None:
+        """Conversation records, digests, reminders and expired approvals, once a minute."""
+        while True:
+            await asyncio.sleep(60)
+            for step in (self.conversations.maintain, self.notifier.maintain, self.approvals.expire, lambda: workspace_tools.tidy(self)):
+                try:
+                    done = step()
+                    if asyncio.iscoroutine(done):
+                        await done
+                except Exception:
+                    logger.exception("upkeep step failed")
 
     async def _healthy_later(self) -> None:
         await asyncio.sleep(60)
@@ -233,6 +424,7 @@ class App:
         log.event(logger, "stopping")
         await self.orchestrator.stop()
         await self.scheduler.stop()
+        self.conversations.flush()
         if self.discord:
             await self.discord.close()
         for task in self._tasks:
@@ -262,7 +454,7 @@ def serve(home: Path | None = None) -> int:
     log.setup(app.cfg.dir("logs"), app.cfg.get("retention.logs_mb"))
     lock = _single_instance(app.cfg.home / "run" / "castellan.lock")
     if lock is None:
-        print("Castellan is already running for this home directory.", file=sys.stderr)
+        print("Castellan is already running for this data directory.", file=sys.stderr)
         return 1
 
     async def main() -> int:

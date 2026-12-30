@@ -59,7 +59,7 @@ async def test_gives_up_honestly_when_gaps_remain(make_app):
 
 async def test_retries_then_fails(make_app):
     def model(req):
-        raise ProviderError("unavailable", "claude crashed")
+        raise ProviderError("failed", "claude crashed")
     app = await make_app(model)
     done = await wait_state(app, app.orchestrator.submit("x")["id"], "failed", timeout=20)
     assert done["attempts"] == 3 and "claude crashed" in done["error"]
@@ -210,8 +210,8 @@ async def test_subagents_run_at_once_on_different_models(make_app):
             return "ok"
         if "delegated this to you" in req.messages[-1]["content"]:
             return await child(req)
-        done = await req.tools.call("delegate", {"tasks": [{"role": "research", "objective": "one"},
-                                                           {"role": "coding", "objective": "two", "model": "ollama/default"}]})
+        done = await req.tools.call("delegate", {"tasks": [{"role": "researcher", "objective": "one"},
+                                                           {"role": "developer", "objective": "two", "model": "ollama/default"}]})
         assert req.tools.ctx.app.orchestrator.slots.used == 1
         return done.text
     app = await make_app(claude, ollama=FakeProvider("ollama", child))

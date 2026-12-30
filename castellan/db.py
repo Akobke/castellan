@@ -108,6 +108,83 @@ MIGRATIONS: list[str] = [
     CREATE TABLE artifacts (
       id TEXT PRIMARY KEY, task_id TEXT, name TEXT NOT NULL, path TEXT NOT NULL, mime TEXT NOT NULL, created REAL NOT NULL);
     """,
+    # 2: people, scopes, conversation records, projects, approvals, queue
+    """
+    CREATE TABLE projects (
+      id TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE, name TEXT NOT NULL, creator TEXT NOT NULL DEFAULT 'owner',
+      visibility TEXT NOT NULL DEFAULT 'private', status TEXT NOT NULL DEFAULT 'active', purpose TEXT NOT NULL DEFAULT '',
+      state TEXT NOT NULL DEFAULT '', architecture TEXT NOT NULL DEFAULT '', issues TEXT NOT NULL DEFAULT '[]',
+      next_steps TEXT NOT NULL DEFAULT '[]', summarized REAL, created REAL NOT NULL, updated REAL NOT NULL);
+
+    ALTER TABLE conversations ADD COLUMN kind TEXT NOT NULL DEFAULT 'dm';
+    ALTER TABLE conversations ADD COLUMN creator TEXT NOT NULL DEFAULT 'owner';
+    ALTER TABLE conversations ADD COLUMN visibility TEXT NOT NULL DEFAULT 'private';
+    ALTER TABLE conversations ADD COLUMN status TEXT NOT NULL DEFAULT 'active';
+    ALTER TABLE conversations ADD COLUMN guild_id TEXT NOT NULL DEFAULT '';
+    ALTER TABLE conversations ADD COLUMN parent_channel TEXT NOT NULL DEFAULT '';
+    ALTER TABLE conversations ADD COLUMN project_id TEXT;
+    ALTER TABLE conversations ADD COLUMN objective TEXT NOT NULL DEFAULT '';
+    ALTER TABLE conversations ADD COLUMN summary TEXT NOT NULL DEFAULT '';
+    ALTER TABLE conversations ADD COLUMN questions TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE conversations ADD COLUMN links TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE conversations ADD COLUMN related TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE conversations ADD COLUMN history_from INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE conversations ADD COLUMN summarized_to INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE conversations ADD COLUMN embedding BLOB;
+    ALTER TABLE conversations ADD COLUMN embed_model TEXT;
+    CREATE INDEX conversations_activity ON conversations(status, updated);
+
+    ALTER TABLE messages ADD COLUMN author TEXT NOT NULL DEFAULT 'owner';
+    ALTER TABLE messages ADD COLUMN author_name TEXT NOT NULL DEFAULT '';
+    ALTER TABLE messages ADD COLUMN external_id TEXT NOT NULL DEFAULT '';
+    CREATE VIRTUAL TABLE messages_fts USING fts5(content, content='messages', content_rowid='id', tokenize='porter unicode61');
+    INSERT INTO messages_fts(messages_fts) VALUES ('rebuild');
+    CREATE TRIGGER messages_ai AFTER INSERT ON messages BEGIN
+      INSERT INTO messages_fts(rowid, content) VALUES (new.id, new.content); END;
+    CREATE TRIGGER messages_ad AFTER DELETE ON messages BEGIN
+      INSERT INTO messages_fts(messages_fts, rowid, content) VALUES ('delete', old.id, old.content); END;
+    CREATE TRIGGER messages_au AFTER UPDATE OF content ON messages BEGIN
+      INSERT INTO messages_fts(messages_fts, rowid, content) VALUES ('delete', old.id, old.content);
+      INSERT INTO messages_fts(rowid, content) VALUES (new.id, new.content); END;
+
+    ALTER TABLE tasks ADD COLUMN creator TEXT NOT NULL DEFAULT 'owner';
+    ALTER TABLE tasks ADD COLUMN project_id TEXT;
+    ALTER TABLE tasks ADD COLUMN depends_on TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE tasks ADD COLUMN expires_at REAL;
+    ALTER TABLE tasks ADD COLUMN waiting_since REAL;
+    ALTER TABLE tasks ADD COLUMN reset_at REAL;
+    ALTER TABLE tasks ADD COLUMN checkpoint TEXT NOT NULL DEFAULT '{}';
+    ALTER TABLE tasks ADD COLUMN tainted INTEGER NOT NULL DEFAULT 0;
+    CREATE INDEX tasks_conversation ON tasks(conversation_id);
+    UPDATE tasks SET role='researcher' WHERE role='research';
+    UPDATE tasks SET role='developer' WHERE role='coding';
+    UPDATE jobs SET role='researcher' WHERE role='research';
+    UPDATE jobs SET role='developer' WHERE role='coding';
+
+    ALTER TABLE memories ADD COLUMN scope TEXT NOT NULL DEFAULT 'owner';
+    CREATE INDEX memories_scope ON memories(scope, status);
+    ALTER TABLE artifacts ADD COLUMN creator TEXT NOT NULL DEFAULT 'owner';
+    ALTER TABLE artifacts ADD COLUMN conversation_id TEXT;
+    ALTER TABLE artifacts ADD COLUMN project_id TEXT;
+    ALTER TABLE outbox ADD COLUMN not_before REAL NOT NULL DEFAULT 0;
+    ALTER TABLE outbox ADD COLUMN private INTEGER NOT NULL DEFAULT 1;
+
+    CREATE TABLE decisions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id TEXT, project_id TEXT, content TEXT NOT NULL,
+      reason TEXT NOT NULL DEFAULT '', author TEXT NOT NULL, created REAL NOT NULL);
+    CREATE TABLE bookmarks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, creator TEXT NOT NULL, conversation_id TEXT, message_id INTEGER,
+      note TEXT NOT NULL DEFAULT '', link TEXT NOT NULL DEFAULT '', created REAL NOT NULL);
+    CREATE TABLE approvals (
+      id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, detail TEXT NOT NULL, payload TEXT NOT NULL DEFAULT '{}',
+      state TEXT NOT NULL DEFAULT 'pending', requested_by TEXT NOT NULL, decided_by TEXT NOT NULL DEFAULT '',
+      outcome TEXT NOT NULL DEFAULT '', task_id TEXT, created REAL NOT NULL, decided REAL);
+    CREATE TABLE overrides (
+      scope TEXT NOT NULL, path TEXT NOT NULL, value TEXT NOT NULL, set_by TEXT NOT NULL, created REAL NOT NULL, expires REAL,
+      PRIMARY KEY(scope, path));
+    CREATE TABLE status_messages (
+      task_id TEXT PRIMARY KEY, channel_id TEXT NOT NULL, message_id TEXT NOT NULL, shown TEXT NOT NULL DEFAULT '', updated REAL NOT NULL);
+    """,
 ]
 
 

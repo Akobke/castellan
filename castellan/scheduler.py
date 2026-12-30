@@ -58,6 +58,8 @@ class Scheduler:
             raise ValueError("notify must be always, failure, change or never")
         if not payload.strip():
             raise ValueError("payload is empty")
+        if role not in self.cfg.agents:
+            raise ValueError(f"unknown agent {role}")
         timezone = timezone or self.cfg.get("scheduler.timezone")
         first = next_run(kind, spec, timezone, time.time())
         if kind == "once" and first < time.time() - 60:
@@ -131,7 +133,7 @@ class Scheduler:
                     self.db.update("jobs", {"id": job["id"]}, last_status="condition not met", last_output=log.redact(output)[-2000:])
                     return
             if job["action"] == "notify":
-                self.app.notify(job["payload"], title=job["name"])
+                self.app.notify(job["payload"], title=job["name"], event="scheduled")
                 notified = True
             elif job["action"] == "shell":
                 self.db.audit("scheduler", "shell", f"[{job['id']}] {job['payload']}")
@@ -151,7 +153,7 @@ class Scheduler:
         failed = status.startswith(("failed", "error"))
         if not notified and (job["notify"] == "always" or (job["notify"] == "change" and (changed or failed))
                              or (job["notify"] == "failure" and failed)):
-            self.app.notify(f"{status}\n```\n{output[-1500:] or '(no output)'}\n```", title=f"Job: {job['name']}")
+            self.app.notify(f"{status}\n```\n{output[-1500:] or '(no output)'}\n```", title=f"Job: {job['name']}", event="scheduled", severity="high" if failed else "normal")
 
     async def loop(self) -> None:
         while True:

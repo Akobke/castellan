@@ -7,15 +7,12 @@ import time
 from dataclasses import dataclass, field
 
 from . import log
-from .providers.base import (EMBED, IMAGE_GEN, STRUCTURED, TEXT, TOOLS, VISION, AgentRequest, AgentResult, Health,
+from .access import OWNER, Principal
+from .providers.base import (DOWN, EMBED, IMAGE_GEN, STRUCTURED, TEXT, TOOLS, VISION, AgentRequest, AgentResult, Health,
                              ModelInfo, Provider, ProviderError)
 
 logger = log.get("routing")
 
-CATEGORIES = ("conversation", "reasoning", "coding", "infrastructure", "research", "image_generation",
-              "image_analysis", "embeddings", "classification", "background")
-ROLE_CATEGORY = {"coding": "coding", "devops": "infrastructure", "research": "research", "browser": "research",
-                 "verifier": "reasoning"}
 _RULES: list[tuple[str, str]] = [
     ("image_generation", r"\b(generate|create|draw|make|design|render)\b.{0,40}\b(image|picture|illustration|logo|icon|artwork|photo)\b"),
     ("coding", r"\b(code|coding|bug|refactor|unit tests?|pull request|repo(sitory)?|function|script|compile|stack ?trace|python|typescript|javascript|rust|golang)\b"),
@@ -25,9 +22,10 @@ _RULES: list[tuple[str, str]] = [
 ]
 
 
-def classify(text: str, role: str = "", has_images: bool = False) -> tuple[str, str]:
-    if role in ROLE_CATEGORY:
-        return ROLE_CATEGORY[role], f"role '{role}'"
+def classify(text: str, category: str = "", has_images: bool = False) -> tuple[str, str]:
+    """The kind of work. An agent file may fix it; otherwise keywords decide."""
+    if category:
+        return category, "set in the agent's file"
     if has_images:
         return "image_analysis", "message has image attachments"
     for category, pattern in _RULES:
@@ -42,12 +40,14 @@ class Choice:
     provider: Provider
     reason: str
     considered: list[dict] = field(default_factory=list)
+    switched: str = ""  # why this is not the provider that was first in line
 
 
 class Router:
     """Chooses models and runs requests with recording and policy-controlled fallback."""
 
-    def __init__(self, cfg, db, providers: dict[str, Provider], bus):
+    def __init__(self, cfg, db, providers: dict[str, Provider], bus, access):
+        self.access = access
         self.cfg, self.db, self.providers, self.bus = cfg, db, providers, bus
         self._health: dict[str, tuple[float, Health]] = {}
 
@@ -101,36 +101,49 @@ class Router:
             return refs
         return sorted(refs, key=lambda r: -rates[r])
 
-    async def choose(self, category: str, requires: set[str], prefer: str = "", exclude: set[str] = frozenset(),
-                     wait_for_primary: bool = False) -> Choice:
-        """Pick the first model that is allowed, healthy and capable. Raises with the reasons if none is.
-
-        With `wait_for_primary`, a first choice that is only blocked for now (usage limit, login)
-        raises instead of quietly handing the work to a weaker model."""
-        considered: list[dict] = []
-        first_problem: Health | None = None
-        override = self.cfg.get("routing.override")
-        candidates: list[tuple[str, str]] = []
-        if prefer and prefer != "auto":
-            candidates.append((prefer, "requested for this task"))
-        if override and override != "auto":
-            candidates.append((override, "manual selection"))
-        policy = list(self.cfg.get(f"routing.policies.{category}") or [])
+    def candidates(self, category: str, prefer: str = "", chain: list[dict] | None = None) -> list[tuple[str, str, bool]]:
+        """(model, why, chosen explicitly) in order of preference."""
+        if chain is None:
+            chain = [{"level": "your configuration", "value": self.cfg.get("routing.default")}]
+        out = [(prefer, "requested for this work", True)] if prefer and prefer != "auto" else []
+        for level in chain:  # "auto" at any level hands the choice to the policies and hides the levels below
+            if level["value"] in ("", "auto"):
+                break
+            out.append((level["value"], f"set by {level['level']}", True))
+        policy = list(self.cfg.get("routing.policies").get(category) or [])
         if self.cfg.get("routing.learned"):
             policy = self._learned(category, policy)
-        candidates += [(ref, f"policy for {category}") for ref in policy]
+        return out + [(ref, f"policy for {category}", False) for ref in policy]
 
-        for ref, why in candidates:
+    async def choose(self, category: str, requires: set[str], prefer: str = "", exclude: set[str] = frozenset(), wait: tuple = (),
+                     who: Principal = OWNER, chain: list[dict] | None = None) -> Choice:
+        """Pick the first model that is allowed, healthy and capable. Raises with the reasons if none is.
+
+        `wait` lists problems (such as a usage limit) of the first choice that raise instead of quietly handing the work to another provider."""
+        considered: list[dict] = []
+        first_problem: Health | None = None
+        first = ""
+        for ref, why, explicit in self.candidates(category, prefer, chain):
             provider_name, _, model_id = ref.partition("/")
-            model_id = model_id or ("default" if provider_name == "claude" else "auto")
+            model_id = model_id or ("default" if provider_name in ("claude", "anthropic") else "auto")
             provider = self.providers.get(provider_name)
             if not provider:
                 considered.append({"model": ref, "rejected": "unknown provider"})
                 continue
+            if refused := self.access.provider(who, provider_name):  # checked first, so it cannot be configured away
+                considered.append({"model": ref, "rejected": refused})
+                continue
+            if provider_name == "anthropic" and not explicit:
+                considered.append({"model": ref, "rejected": "API billing is only used when selected explicitly"})
+                continue
             health = await self.health(provider_name)
+            if health.kind != "disabled":
+                first = first or provider_name
             if not health.ok:
-                if wait_for_primary and not considered and health.kind in ("rate_limited", "auth", "billing"):
-                    raise ProviderError(health.kind, health.detail, health.reset_at)
+                if provider_name == first and health.kind in wait:
+                    error = ProviderError(health.kind, health.detail, health.reset_at)
+                    error.provider = provider_name
+                    raise error
                 considered.append({"model": ref, "rejected": health.detail})
                 if first_problem is None and health.kind != "disabled":
                     first_problem = health
@@ -157,16 +170,36 @@ class Router:
                     continue
                 blocked = provider.model_allowed(model) if hasattr(provider, "model_allowed") else ""
                 if not blocked and model.paid and provider.billing != "metered":
-                    if why.startswith("policy"):
+                    if not explicit:
                         blocked = "remote metered model; select it explicitly to use it"
                 if blocked:
                     considered.append({"model": model.ref, "rejected": blocked})
                     continue
+                paid = model.paid and provider.billing == "metered"
+                if paid and first != provider_name and not explicit and "metered_provider" in self.cfg.get("approvals.required"):
+                    considered.append({"model": model.ref, "rejected": "switching to a paid provider needs your approval", "approvable": True})
+                    continue
                 skipped = f"; skipped {', '.join(c['model'] + ' (' + c['rejected'][:80] + ')' for c in considered[:3])}" if considered else ""
-                return Choice(model, provider, f"{category}: {why}{skipped}", considered)
+                switched = ""
+                if first and first != provider_name:
+                    switched = f"{first} is not available" if first_problem else f"{first} could not do this"
+                return Choice(model, provider, f"{category}: {why}{skipped}", considered, switched)
         detail = "; ".join(f"{c['model']}: {c['rejected']}" for c in considered[:6]) or "no policy configured"
         kind = first_problem.kind if first_problem and first_problem.kind else "capability"
-        raise ProviderError(kind, f"No usable model for {category} ({detail})", first_problem.reset_at if first_problem else None)
+        text = f"No usable model for {category} ({detail})" if who.owner else \
+            "No model is available for server members right now. The owner can enable Ollama or OpenRouter for them."
+        error = ProviderError(kind, text, first_problem.reset_at if first_problem else None)
+        error.provider = first if first_problem else ""
+        error.alternatives = [c["model"] for c in considered if c.get("approvable")]
+        raise error
+
+    async def approvable(self, category: str, who: Principal) -> list[str]:
+        """Paid models that could do this work right now if the owner agrees. Empty when a free one could too."""
+        try:
+            await self.choose(category, {TEXT, TOOLS}, who=who)
+            return []
+        except ProviderError as exc:
+            return getattr(exc, "alternatives", [])
 
     def _record(self, choice: Choice, category: str, started: float, result: AgentResult | None, error: str,
                 cost: float | None = None) -> None:
@@ -182,15 +215,17 @@ class Router:
         log.event(logger, "model run finished", category=category, model=choice.model.ref, ok=result is not None,
                   ms=int((time.time() - started) * 1000), error=error[:200])
 
-    async def _attempt(self, category: str, requires: set[str], prefer: str, call,
-                       wait_for_primary: bool = False) -> tuple[AgentResult, Choice]:
+    async def _attempt(self, category: str, requires: set[str], prefer: str, call, wait: tuple = (), who: Principal = OWNER,
+                       chain: list[dict] | None = None) -> tuple[AgentResult, Choice]:
         exclude: set[str] = set()
         first_error: ProviderError | None = None
         while True:
             try:
-                choice = await self.choose(category, requires, prefer, exclude, wait_for_primary)
+                choice = await self.choose(category, requires, prefer, exclude, wait, who, chain)
             except ProviderError as exc:
                 raise first_error or exc from None
+            if first_error and not choice.switched:
+                choice.switched = f"another model failed: {str(first_error)[:120]}"
             log.event(logger, "model selected", category=category, model=choice.model.ref, reason=choice.reason)
             self.bus.publish("model.selected", task_id=log.task_var.get(), model=choice.model.ref, category=category, reason=choice.reason)
             started = time.time()
@@ -198,11 +233,11 @@ class Router:
                 result = await call(choice)
             except ProviderError as exc:
                 self._record(choice, category, started, None, f"{exc.kind}: {exc}", getattr(exc, "spent", None))
-                if exc.kind in ("auth", "rate_limited", "billing", "unavailable"):
+                exc.provider = choice.model.provider
+                if exc.kind in DOWN:
                     self._health.pop(choice.model.provider, None)
                 first_error = first_error or exc
-                waits = wait_for_primary and exc.kind in ("rate_limited", "auth", "billing")
-                if waits or not self.cfg.get("routing.fallback"):
+                if exc.kind in wait or exc.kind == "context" or not self.cfg.get("routing.fallback"):
                     raise
                 exclude.add(choice.model.ref)
             except BaseException as exc:
@@ -213,7 +248,7 @@ class Router:
                 return result, choice
 
     async def run(self, category: str, req: AgentRequest, prefer: str = "", requires: set[str] | None = None,
-                  wait_for_primary: bool = False) -> tuple[AgentResult, Choice]:
+                  wait: tuple = (), who: Principal = OWNER, chain: list[dict] | None = None) -> tuple[AgentResult, Choice]:
         needs = {TEXT} | (requires or set())
         if req.tools:
             needs.add(TOOLS)
@@ -225,14 +260,15 @@ class Router:
 
         async def call(choice: Choice) -> AgentResult:
             req.model = choice.model.id
+            # Only the owner's own Claude sessions are resumed; everyone else gets the history they may see.
             req.session_id = session if choice.model.provider == "claude" else None
             return await choice.provider.run_agent(req)
 
-        return await self._attempt(category, needs, prefer, call, wait_for_primary)
+        return await self._attempt(category, needs, prefer, call, wait, who, chain)
 
-    async def image(self, prompt: str, prefer: str = "") -> tuple[AgentResult, Choice]:
+    async def image(self, prompt: str, prefer: str = "", who: Principal = OWNER) -> tuple[AgentResult, Choice]:
         return await self._attempt("image_generation", {IMAGE_GEN}, prefer,
-                                   lambda c: c.provider.generate_image(c.model.id, prompt))
+                                   lambda c: c.provider.generate_image(c.model.id, prompt), who=who)
 
     async def embed(self, texts: list[str], model_ref: str = "") -> tuple[list[list[float]], str]:
         """Embeddings are frequent and local, so they are not written to routing history."""

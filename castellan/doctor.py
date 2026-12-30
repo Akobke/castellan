@@ -42,8 +42,9 @@ async def checks(cfg: Config) -> list[tuple[str, str, str]]:
         add(tool, OK if shutil.which(tool) else need, shutil.which(tool) or ("required" if need == FAIL else "optional, not found"))
 
     writable = cfg.home.exists() and os.access(cfg.home, os.W_OK)
-    add("Home directory", OK if writable else FAIL, f"{cfg.home}{'' if writable else ' is missing or not writable (run castellan init)'}")
-    env = cfg.home / ".env"
+    add("Data folder", OK if writable else FAIL, f"{cfg.home}{'' if writable else ' is missing or not writable (run castellan init)'}")
+    add("Configuration", FAIL if cfg.problems else OK, "; ".join(f"{p['file']}: {p['message']}" for p in cfg.problems) or str(cfg.config_dir))
+    env = cfg.secrets.path
     if env.exists():
         mode = env.stat().st_mode & 0o777
         add("Secrets file", OK if mode & 0o077 == 0 else FAIL, f"mode {mode:o}{'' if mode & 0o077 == 0 else f'; run chmod 600 {env}'}")
@@ -52,7 +53,6 @@ async def checks(cfg: Config) -> list[tuple[str, str, str]]:
         try:
             db = Database(cfg.db_path)
             version, state = db.scalar("PRAGMA user_version"), db.scalar("PRAGMA quick_check")
-            cfg.set_overrides(db.setting("config.overrides", {}))
             add("Database", OK if state == "ok" and version == len(MIGRATIONS) else FAIL, f"schema v{version}, integrity {state}")
         except sqlite3.Error as exc:
             add("Database", FAIL, str(exc))
@@ -88,19 +88,7 @@ async def checks(cfg: Config) -> list[tuple[str, str, str]]:
             chromium = os.path.exists(pw.chromium.executable_path)
     add("Browser", OK if chromium else WARN, "Chromium is installed" if chromium else "run: playwright install --with-deps chromium")
 
-    token, owners = cfg.secrets.get("DISCORD_TOKEN"), cfg.get("discord.owner_ids")
-    if token and owners:
-        def ask():
-            request = urllib.request.Request("https://discord.com/api/v10/users/@me", headers={"Authorization": f"Bot {token}", "User-Agent": "DiscordBot (castellan, 0.1)"})
-            with urllib.request.urlopen(request, timeout=10) as response:
-                return json.load(response)["username"]
-
-        try:
-            add("Discord", OK, f"token valid for {await asyncio.to_thread(ask)}, {len(owners)} owner(s)")
-        except Exception as exc:
-            add("Discord", FAIL, f"token check failed: {exc}")
-    else:
-        add("Discord", WARN, "not configured: " + ("bot token missing" if not token else "owner id missing"))
+    await _discord(cfg, add)
 
     if not cfg.secrets.get("DASHBOARD_PASSWORD_HASH"):
         add("Dashboard password", FAIL, "run castellan set-password")
@@ -119,6 +107,46 @@ async def checks(cfg: Config) -> list[tuple[str, str, str]]:
     if db:
         db.close()
     return out
+
+
+async def _discord(cfg: Config, add) -> None:
+    """Token, owner, server membership and permissions, read from Discord's API. Changes nothing."""
+    from .discord_workspace import PERMISSIONS, permissions
+
+    token, owner, guild = cfg.secrets.get("DISCORD_TOKEN"), cfg.get("access.owner_id"), cfg.get("discord.guild_id")
+    if not token or not owner:
+        add("Discord", WARN, "not configured: " + ("bot token missing (castellan set-secret DISCORD_TOKEN)" if not token else "owner id missing (castellan set-owner <id>)"))
+        return
+
+    def ask(path: str):
+        request = urllib.request.Request(f"https://discord.com/api/v10/{path}", headers={"Authorization": f"Bot {token}", "User-Agent": "DiscordBot (castellan, 0.1)"})
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return json.load(response)
+
+    try:
+        add("Discord token", OK, f"valid for {(await asyncio.to_thread(ask, 'users/@me'))['username']}")
+    except Exception as exc:
+        add("Discord token", FAIL, f"check failed: {exc}")
+        return
+    try:
+        person = await asyncio.to_thread(ask, f"users/{owner}")
+        add("Discord owner", OK if not person.get("bot") else FAIL, f"{owner} is {person['username']}; only this account can use direct messages and owner commands")
+    except Exception:
+        add("Discord owner", FAIL, f"{owner} is not a Discord user")
+    if not guild:
+        add("Discord server", WARN, "discord.guild_id is not set; only your direct messages work")
+        return
+    try:
+        info = await asyncio.to_thread(ask, f"guilds/{guild}")
+        me = await asyncio.to_thread(ask, f"guilds/{guild}/members/{(await asyncio.to_thread(ask, 'users/@me'))['id']}")
+        have = 0
+        for role in info["roles"]:
+            if role["id"] in me["roles"] or role["id"] == str(guild):
+                have |= int(role["permissions"])
+        missing = [] if have & 8 else [p.replace("_", " ") for p in PERMISSIONS if not have & getattr(type(permissions()), p).flag]
+        add("Discord server", OK if not missing else FAIL, f"{info['name']}" + (f", missing permissions: {', '.join(missing)}" if missing else ", all permissions granted"))
+    except Exception as exc:
+        add("Discord server", FAIL, f"the bot is not in server {guild} ({exc}); invite it with the link from castellan discord-invite")
 
 
 def run(cfg: Config, as_json: bool = False) -> int:

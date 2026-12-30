@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from castellan.heartbeat import STANDING, standing_orders
+from castellan.heartbeat import standing_orders
 from castellan.providers.base import Health
 from castellan.scheduler import next_run, parse_duration
 from tests.conftest import wait_state
@@ -96,13 +96,13 @@ async def test_heartbeat_does_not_call_a_model_without_instructions(make_app):
     app.configure({"heartbeat.consolidate_hour": 24}, "test")
     report = await app.heartbeat.beat(force_wake=True)
     assert report["wake"] == "no standing instructions" and not app.providers["claude"].calls
-    assert standing_orders(STANDING) == ""
+    assert standing_orders(app.cfg.read("tasks/standing-instructions.md")) == ""
 
 
 async def test_heartbeat_wakes_within_budget_and_stays_quiet(make_app):
     app = await make_app(lambda req: "NOTHING")
     app.configure({"heartbeat.consolidate_hour": 24, "heartbeat.max_wakes_per_day": 1}, "test")
-    app.heartbeat.file.write_text(STANDING + "\n- Watch the website\n")
+    app.heartbeat.file.write_text(app.heartbeat.file.read_text() + "\n- Watch the website\n")
     wake = (await app.heartbeat.beat())["wake"]
     await wait_state(app, wake.split()[1], "completed")
     assert (await app.heartbeat.beat())["wake"] == "not due"

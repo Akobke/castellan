@@ -40,7 +40,7 @@ ENV_ALLOW = {
 NATIVE_WEB = ("WebSearch", "WebFetch")
 _KINDS = {
     "authentication_failed": "auth", "oauth_org_not_allowed": "auth", "account_on_hold": "auth",
-    "billing_error": "billing", "rate_limit": "rate_limited", "overloaded": "unavailable",
+    "billing_error": "billing", "rate_limit": "rate_limited", "overloaded": "unavailable", "invalid_api_key": "credentials",
     "server_error": "unavailable", "model_not_found": "capability", "invalid_request": "failed",
 }
 
@@ -49,13 +49,17 @@ def classify_error(category: str | None, text: str) -> str:
     if category in _KINDS:
         return _KINDS[category]
     low = text.lower()
+    if re.search(r"invalid (x-)?api[- ]key|invalid bearer", low):
+        return "credentials"
     if re.search(r"failed to authenticate|not logged in|login (expired|reached)|/login|oauth", low):
         return "auth"
     if re.search(r"usage credits|credit balance", low):
         return "billing"
     if re.search(r"(session|weekly|usage|opus|sonnet|fable) limit|hit your .*limit|rate.?limit", low):
         return "rate_limited"
-    if re.search(r"overloaded|5\d\d|connection|timed? ?out|network", low):
+    if re.search(r"connection (error|refused|reset)|enotfound|econn|etimedout|network|dns|unable to connect", low):
+        return "network"
+    if re.search(r"overloaded|\b5\d\d\b|timed? ?out", low):
         return "unavailable"
     if "prompt is too long" in low:
         return "context"
@@ -70,7 +74,7 @@ class ClaudeProvider(Provider):
         self.cfg = cfg
         self.limits: dict = {}
         self._auth: tuple[float, Health] | None = None
-        self._blocked: Health | None = None
+        self._blocked: tuple[Health, float] | None = None  # (state, ask again after)
         self._lock = asyncio.Lock()
 
     # Environment and authentication
@@ -136,8 +140,8 @@ class ClaudeProvider(Provider):
     async def health(self, fresh: bool = False) -> Health:
         now = time.time()
         if self._blocked:
-            if self._blocked.reset_at and now < self._blocked.reset_at:
-                return self._blocked
+            if now < self._blocked[1]:
+                return self._blocked[0]
             self._blocked = None
         async with self._lock:
             if not fresh and self._auth and now - self._auth[0] < (120 if self._auth[1].ok else 20):
@@ -152,7 +156,7 @@ class ClaudeProvider(Provider):
     async def models(self) -> list[ModelInfo]:
         caps = {TEXT, TOOLS, VISION, STRUCTURED, STREAMING}
         # The CLI has no model listing. Aliases track the newest model; the window is a safe floor.
-        return [ModelInfo("claude", m, set(caps), f"Claude {m.title()}", 200_000) for m in self.cfg.get("claude.models")]
+        return [ModelInfo("claude", m, set(caps), f"Claude {m.title()}", 200_000) for m in dict.fromkeys([*self.cfg.get("claude.models"), *(self.cfg.get("anthropic.models") if self.name == "anthropic" else [])])]
 
     # Execution
     def _command(self, req: AgentRequest, run_dir: Path) -> list[str]:
@@ -177,8 +181,8 @@ class ClaudeProvider(Provider):
             cmd += ["--allowedTools", ",".join(allowed)]
         if req.model and req.model != "default":
             cmd += ["--model", req.model]
-        if self.cfg.get("claude.effort"):
-            cmd += ["--effort", self.cfg.get("claude.effort")]
+        if effort := req.effort or self.cfg.get("claude.effort"):
+            cmd += ["--effort", effort]
         if req.schema:
             cmd += ["--json-schema", json.dumps(req.schema)]
         if req.session_id:
@@ -223,7 +227,8 @@ class ClaudeProvider(Provider):
                 if exc.kind == "auth":
                     self._auth = None
                 if exc.kind in ("rate_limited", "billing"):
-                    self._blocked = Health(False, str(exc), exc.kind, exc.reset_at or time.time() + 900)
+                    # Without a documented reset time the state says so; we only decide when to ask again.
+                    self._blocked = (Health(False, str(exc), exc.kind, exc.reset_at), exc.reset_at or time.time() + self.cfg.get("queue.retry_unknown_reset_s") - 5)
                 raise
 
     async def _run(self, req: AgentRequest, run_dir: Path) -> AgentResult:
@@ -268,9 +273,7 @@ class ClaudeProvider(Provider):
             kind = msg.get("type")
             nested = msg.get("parent_tool_use_id")
             if kind == "system" and msg.get("subtype") == "init":
-                source = msg.get("apiKeySource", "none")
-                if source not in ("none", None):
-                    raise ProviderError("billing", f"Claude Code reported API key source '{source}'. Run stopped before billing.")
+                self._check_source(msg.get("apiKeySource") or "none")
                 if msg.get("session_id"):
                     req.on_event("session", msg["session_id"])
                 if req.tools and not any(s.get("name") == "castellan" and s.get("status") in ("connected", "pending")
@@ -298,17 +301,26 @@ class ClaudeProvider(Provider):
                 if msg.get("is_error") or msg.get("subtype", "success") != "success":
                     text = text or "; ".join(msg.get("errors", [])) or msg.get("subtype", "error")
                     category = classify_error(error_category, text)
-                    raise ProviderError(category, text, self._reset_at() if category == "rate_limited" else None)
+                    error = ProviderError(category, text, self._reset_at() if category == "rate_limited" else None)
+                    error.spent = self._cost(msg)
+                    raise error
                 usage = msg.get("usage", {})
-                # total_cost_usd is an API-price estimate, not a bill, so it is deliberately dropped.
                 final = AgentResult(
                     text=text, structured=msg.get("structured_output"), session_id=msg.get("session_id"),
                     input_tokens=sum(usage.get(k) or 0 for k in (
                         "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")),
-                    output_tokens=usage.get("output_tokens"))
+                    output_tokens=usage.get("output_tokens"), cost_usd=self._cost(msg))
                 if req.schema and final.structured is None:
                     raise ProviderError("failed", "Claude returned no structured output")
         return final
+
+    def _check_source(self, source: str) -> None:
+        if source != "none":
+            raise ProviderError("billing", f"Claude Code reported API key source '{source}'. Run stopped before billing.")
+
+    def _cost(self, msg: dict) -> float | None:
+        """On a subscription the reported cost is an API-price estimate, not a bill, so it is dropped."""
+        return None
 
     def _reset_at(self) -> float | None:
         reset = self.limits.get("resetsAt")

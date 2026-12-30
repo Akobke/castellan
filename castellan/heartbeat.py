@@ -12,20 +12,11 @@ from . import backup, log
 
 logger = log.get("heartbeat")
 
-STANDING = """# Standing instructions
-
-Castellan reads this file when it wakes up on its own. While it only has headings or
-comments, no model is called. Example:
-
-<!-- - Check that https://example.com responds and tell me if it does not. -->
-"""
-
-
 def standing_orders(text: str) -> str:
-    """The file without comments, headings and the boilerplate; empty means there is nothing to do."""
+    """The file without comments and headings; empty means there is nothing to do."""
     text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
     keep = [ln for ln in text.splitlines() if ln.strip() and not ln.startswith("#")]
-    return "\n".join(ln for ln in keep if ln not in STANDING.splitlines())
+    return "\n".join(keep)
 
 
 class Heartbeat:
@@ -37,7 +28,7 @@ class Heartbeat:
 
     @property
     def file(self):
-        return self.cfg.home / "HEARTBEAT.md"
+        return self.cfg.path("tasks/standing-instructions.md")
 
     def _alert(self, key: str, active: bool, message: str) -> None:
         """Notify once when a condition starts; stay quiet until it clears and returns (or 24 hours pass)."""
@@ -45,21 +36,21 @@ class Heartbeat:
             self._alerts.pop(key, None)
         elif time.time() - self._alerts.get(key, 0) > 86400:
             self._alerts[key] = time.time()
-            self.app.notify(message, title="Heartbeat")
+            self.app.notify(message, title="Host", severity="high")
 
     async def beat(self, force_wake: bool = False) -> dict:
         report: dict = {"at": time.time()}
         health = await self.app.router.health_all(fresh=True)
         report["providers"] = {n: h.ok for n, h in health.items()}
         for name, state in health.items():
-            if state.kind == "disabled" or name == "local":
+            if state.kind in ("disabled", "rate_limited") or name == "local":  # limits are reported by the queue
                 continue
             before = self._provider_ok.get(name)
             if before is True and not state.ok:
-                self.app.notify(f"{name} became unavailable: {state.detail}", title="Provider")
+                self.app.notify(f"{name} became unavailable: {state.detail}", title="Provider", event="provider")
             elif before is False and state.ok:
-                self.app.notify(f"{name} is available again.", title="Provider")
-                report["woken"] = self.app.orchestrator.wake_waiting(("auth", "rate_limited", "unavailable", "billing", "capability"))
+                self.app.notify(f"{name} is available again.", title="Provider", event="provider")
+                report["woken"] = self.app.orchestrator.wake_waiting(("auth", "credentials", "rate_limited", "unavailable", "network", "billing", "capability"))
             self._provider_ok[name] = state.ok
 
         disk, memory = psutil.disk_usage(str(self.cfg.home)).percent, psutil.virtual_memory().percent
@@ -68,6 +59,7 @@ class Heartbeat:
         self._alert("memory", memory >= self.cfg.get("heartbeat.memory_alert_percent"), f"Memory is {memory:.0f}% used.")
         await self.app.browser.close_idle()
 
+        self.db.execute("DELETE FROM overrides WHERE expires<?", (time.time(),))
         today = dt.date.today().isoformat()
         if self.db.setting("heartbeat.daily") != today and dt.datetime.now().hour >= self.cfg.get("heartbeat.consolidate_hour"):
             self.db.set_setting("heartbeat.daily", today)
@@ -102,7 +94,7 @@ class Heartbeat:
                 "You have completed similar work several times. If the procedure is stable, turn it into one reusable skill with "
                 "save_skill: clear instructions, supporting scripts where they help, and scripts/test.sh that checks it without "
                 f"side effects. If the tasks only look alike, say so and create nothing.\n\nPast episodes:\n\n{episodes}",
-                kind="maintenance", title="Turn a repeated workflow into a skill", role="coding", priority=8)
+                kind="maintenance", title="Turn a repeated workflow into a skill", role="developer", priority=8)
             self.app.memory.mark_skilled([g["id"] for g in group])
         return len(groups)
 
@@ -116,16 +108,16 @@ class Heartbeat:
         removed["outbox"] = self.db.execute("DELETE FROM outbox WHERE status<>'pending' AND created<?", (now - 14 * 86400,))
         self.db.execute("DELETE FROM web_sessions WHERE expires<?", (now,))
         cutoff, files = now - self.cfg.get("retention.artifacts_days") * 86400, 0
-        for path in self.cfg.dir("artifacts").iterdir():
+        for path in self.cfg.dir("artifacts").rglob("*"):  # project and member files live elsewhere and stay
             if path.is_file() and path.stat().st_mtime < cutoff:
                 path.unlink()
                 files += 1
-        self.db.execute("DELETE FROM artifacts WHERE created<?", (cutoff,))
+        self.db.execute("DELETE FROM artifacts WHERE created<? AND project_id IS NULL AND path LIKE ?", (cutoff, f"{self.cfg.dir('artifacts')}%"))
         removed["artifact_files"] = files
         return removed
 
     async def _maybe_wake(self, force: bool) -> str:
-        orders = standing_orders(self.file.read_text()) if self.file.exists() else ""
+        orders = standing_orders(self.cfg.read("tasks/standing-instructions.md"))
         if not orders:
             return "no standing instructions"
         now, state = time.time(), self.db.setting("heartbeat.wakes", {})

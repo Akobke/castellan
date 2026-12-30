@@ -6,6 +6,7 @@ import contextlib
 import ipaddress
 import json
 import socket
+import tarfile
 import time
 from pathlib import Path
 from typing import Any
@@ -16,11 +17,12 @@ from fastapi import Body, FastAPI, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 from .. import __version__, backup, log
-from ..agents import ROLES, role_config
+from ..access import OWNER
 from ..commands import read_logs
-from ..config import SECRET_KEYS
+from ..config import SECRET_KEYS, ConfigError
 from ..providers.base import ProviderError
-from ..routing import CATEGORIES
+from ..schema import CATEGORIES
+from ..tools import workspace
 from .auth import COOKIE, Sessions, check_password, hash_password
 
 logger = log.get("dashboard")
@@ -57,6 +59,8 @@ def create_api(app) -> FastAPI:
                 return JSONResponse({"detail": "sign in first"}, 401)
         try:
             response = await call_next(request)
+        except ConfigError as exc:
+            return JSONResponse({"detail": str(exc), "problems": exc.problems}, 400)
         except (ValueError, KeyError, RuntimeError, ProviderError) as exc:
             return JSONResponse({"detail": str(exc)}, 400)
         response.headers.update({"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
@@ -110,11 +114,15 @@ def create_api(app) -> FastAPI:
     def usage() -> dict:
         rows = db.all("SELECT provider, billing, COUNT(*) runs, SUM(ok) ok, SUM(input_tokens) input_tokens, SUM(output_tokens) output_tokens, "
                       "SUM(cost_usd) cost_usd FROM routing_history WHERE created>? GROUP BY provider, billing", (time.time() - 30 * 86400,))
-        router = app.providers.get("openrouter")
-        claude = app.providers.get("claude")
-        return {"last_30_days": rows, "openrouter": {**router.spent(), "daily_limit": cfg.get("openrouter.daily_limit_usd"),
-                                                     "monthly_limit": cfg.get("openrouter.monthly_limit_usd")} if router else {},
-                "claude_limits": getattr(claude, "limits", {})}
+        metered = {}
+        for name in ("openrouter", "anthropic"):
+            if hasattr(app.providers.get(name), "spent"):
+                metered[name] = {**app.providers[name].spent(), "daily_limit": cfg.get(f"{name}.daily_limit_usd"), "monthly_limit": cfg.get(f"{name}.monthly_limit_usd")}
+        limits = getattr(app.providers.get("claude"), "limits", {})
+        used = limits.get("utilization")
+        plan = {"type": limits.get("rateLimitType", ""), "percent": None if used is None else used if used > 1.5 else used * 100,
+                "resets_at": limits.get("resetsAt"), "seen": limits.get("seen")} if limits else None
+        return {"last_30_days": rows, "metered": metered, "claude_limit": plan}
 
     @api.get("/api/overview")
     async def overview():
@@ -123,7 +131,7 @@ def create_api(app) -> FastAPI:
                           "LEFT JOIN tasks t ON t.id=c.task_id ORDER BY c.id DESC LIMIT 15")
         daily = db.all("SELECT date(finished,'unixepoch','localtime') day, SUM(state='completed') completed, SUM(state='failed') failed FROM tasks "
                        "WHERE kind<>'chat' AND parent_id IS NULL AND finished>? GROUP BY day", (time.time() - 15 * 86400,))
-        return {"daily": daily, "version": __version__, "name": cfg.get("agent.name"), "override": cfg.get("routing.override"), "counts": counts,
+        return {"daily": daily, "version": __version__, "name": cfg.get("agent.name"), "model": cfg.get("routing.default"), "approvals": app.approvals.listing(), "problems": cfg.problems, "counts": counts,
                 "active": db.all("SELECT id, title, state, role, model_used, kind, parent_id, depth, wait_reason, question, updated FROM tasks "
                                  "WHERE state NOT IN ('completed','failed','cancelled') ORDER BY created DESC LIMIT 30"),
                 "activity": activity, "providers": await provider_state(), "system": system_stats(), "usage": usage(),
@@ -157,7 +165,10 @@ def create_api(app) -> FastAPI:
 
     @api.post("/api/tasks")
     async def create_task(body: dict = Body()):
-        return orch.submit(str(body.get("objective", "")), title=str(body.get("title", "")), role=str(body.get("role", "")), model=str(body.get("model", "")),
+        model = app.model_ref(str(body.get("model", "")))
+        depends = [orch.own(OWNER, str(i))["id"] for i in body.get("depends_on", [])]
+        project = app.projects.get(str(body["project"]))["id"] if body.get("project") else None
+        return orch.submit(str(body.get("objective", "")), project_id=project, depends_on=depends, title=str(body.get("title", "")), role=str(body.get("role", "")), model="" if model == "auto" else model,
                            priority=min(max(int(body.get("priority", 5)), 2), 9))
 
     @api.get("/api/tasks/{ident}")
@@ -173,6 +184,8 @@ def create_api(app) -> FastAPI:
     async def control(ident: str, action: str, body: dict = Body(default={})):
         if action == "answer":
             return orch.answer(ident, str(body.get("answer", "")), "dashboard")
+        if action == "prioritize":
+            return orch.prioritize(ident, min(max(int(body["priority"]), 2), 9), "dashboard")
         if action not in ("cancel", "pause", "resume"):
             raise HTTPException(404, "unknown action")
         return getattr(orch, action)(ident, "dashboard")
@@ -184,29 +197,31 @@ def create_api(app) -> FastAPI:
                          "WHERE state IN ('planning','running','delegated') ORDER BY root_id, depth, created")
         for row in running:
             row["last_action"] = db.one("SELECT tool, substr(args,1,160) args, created FROM tool_calls WHERE task_id=? ORDER BY id DESC LIMIT 1", (row["id"],))
-        roles = [{"name": n, "custom": bool(cfg.get(f"roles.{n}")), "model": "", **role_config(cfg, n)} for n in ROLES]
+        roles = [{"name": n, "file": f"agents/{n}.yaml", "custom": cfg.read(f"agents/{n}.yaml") != cfg.default_text(f"agents/{n}.yaml"), **a} for n, a in cfg.agents.items()]
         recent = db.all("SELECT id, title, role, state, model_used, active_s, created FROM tasks WHERE kind='subagent' ORDER BY created DESC LIMIT 25")
         return {"running": running, "roles": roles, "recent": recent, "limits": cfg.get("limits"), "slots_used": orch.slots.used,
                 "groups": sorted({t.group for t in app.registry.tools.values()} | {"skill"})}
 
-    @api.put("/api/roles/{name}")
-    async def role(name: str, body: dict = Body()):
-        if name not in ROLES:
-            raise HTTPException(404, "unknown role")
-        value = {k: body[k] for k in ("model", "tools", "instructions") if body.get(k)}
-        app.configure({f"roles.{name}": value}, "dashboard")
-        return role_config(cfg, name)
-
     # Models and routing
     @api.get("/api/models")
     async def models():
-        return {"models": [m.public() for m in await app.router.models()], "providers": await provider_state(), "override": cfg.get("routing.override"),
+        return {"models": [m.public() for m in await app.router.models()], "providers": await provider_state(), "model": cfg.get("routing.default"), "source": cfg.source("routing.default"),
+                "overrides": app.overrides.listing(), "api_billing": app.providers["anthropic"].authorization() if "anthropic" in app.providers else None,
                 "policies": cfg.get("routing.policies"), "categories": CATEGORIES, "usage": usage(),
                 "history": db.all("SELECT * FROM routing_history ORDER BY id DESC LIMIT 60")}
 
     @api.post("/api/models/select")
     async def select(ref: str = Body(embed=True)):
-        return {"override": app.set_model(ref, "dashboard")}
+        return {"model": app.set_model(ref, "dashboard")}
+
+    @api.post("/api/providers/anthropic/{action}")
+    async def api_billing(action: str):
+        """Enabling only asks: the owner confirms it in a second step, where the terms and limits are shown."""
+        if action == "enable":
+            return app.request_api_billing(OWNER, "dashboard")
+        if action == "disable":
+            return {"message": app.disable_api_billing(OWNER, "dashboard")}
+        raise HTTPException(404, "unknown action")
 
     @api.post("/api/providers/refresh")
     async def refresh():
@@ -216,9 +231,9 @@ def create_api(app) -> FastAPI:
     @api.get("/api/memories")
     async def memories(q: str = "", kind: str = "", status: str = "active", semantic: bool = False, limit: int = 50, offset: int = 0):
         if semantic and q:
-            found = await app.memory.search(q, min(limit, 100), [kind] if kind else None, touch=False)
+            found = await app.memory.search(q, min(limit, 100), [kind] if kind else None, touch=False, scopes=app.access.memory_scopes(OWNER))
             return {"items": found, "total": len(found)}
-        items, total = app.memory.listing(q, kind, status, min(limit, 200), offset)
+        items, total = app.memory.listing(q, kind, status, min(limit, 200), offset, scopes=app.access.memory_scopes(OWNER))
         return {"items": items, "total": total}
 
     @api.post("/api/memories")
@@ -316,12 +331,11 @@ def create_api(app) -> FastAPI:
 
     @api.get("/api/heartbeat/file")
     async def heartbeat_file():
-        return {"text": app.heartbeat.file.read_text() if app.heartbeat.file.exists() else ""}
+        return {"text": cfg.read("tasks/standing-instructions.md")}
 
     @api.put("/api/heartbeat/file")
     async def save_heartbeat(text: str = Body(embed=True)):
-        app.heartbeat.file.write_text(text)
-        db.audit("dashboard", "heartbeat.edit")
+        app._reloaded(cfg.save("tasks/standing-instructions.md", text, "dashboard"), "dashboard")
         return {"ok": True}
 
     # Browser
@@ -344,7 +358,7 @@ def create_api(app) -> FastAPI:
             return db.all("SELECT * FROM tool_calls WHERE tool LIKE ? OR args LIKE ? ORDER BY id DESC LIMIT ?", (*[f"%{q}%"] * 2, limit))
         if kind == "providers":
             return db.all("SELECT * FROM routing_history WHERE model LIKE ? OR reason LIKE ? OR error LIKE ? ORDER BY id DESC LIMIT ?", (*[f"%{q}%"] * 3, limit))
-        rows = await asyncio.to_thread(read_logs, cfg.home / "logs" / "castellan.jsonl", 5000)
+        rows = await asyncio.to_thread(read_logs, cfg.dir("logs") / "castellan.jsonl", 5000)
         if kind == "errors":
             rows = [r for r in rows if r.get("level") in ("warning", "error", "critical")]
         if q:
@@ -354,12 +368,166 @@ def create_api(app) -> FastAPI:
     # Settings
     @api.get("/api/settings")
     async def settings():
-        return {"values": cfg.data, "secrets": {k: bool(cfg.secrets.get(k)) for k in SECRET_KEYS}, "home": str(cfg.home), "self_update": app.selfdev.status()}
+        return {"values": cfg.data, "secrets": {k: bool(cfg.secrets.get(k)) for k in SECRET_KEYS}, "settings": cfg.describe(),
+                "folders": {"config": str(cfg.config_dir), "data": str(cfg.home), "logs": str(cfg.log_dir)}, "self_update": app.selfdev.status()}
 
     @api.patch("/api/settings")
     async def change_settings(changes: dict[str, Any] = Body()):
         app.configure(changes, "dashboard")
         return cfg.data
+
+    # Configuration files
+    def file_info(name: str) -> dict:
+        path = cfg.path(name)
+        return {"name": name, "modified": path.stat().st_mtime if path.exists() else None, "customized": cfg.read(name) != cfg.default_text(name),
+                "bundled": bool(cfg.default_text(name)), "problems": [p["message"] for p in cfg.problems if p["file"] == name]}
+
+    @api.get("/api/config")
+    async def config():
+        return {"files": [file_info(n) for n in cfg.file_names()], "settings": cfg.describe(), "problems": cfg.problems, "folder": str(cfg.config_dir), "loaded": cfg.loaded_at}
+
+    @api.get("/api/config/file")
+    async def config_file(name: str):
+        return {**file_info(name), "text": cfg.read(name), "default": cfg.default_text(name), "versions": cfg.versions(name)}
+
+    @api.get("/api/config/version")
+    async def config_version(name: str, id: str):
+        cfg.path(name)
+        return {"text": cfg.version_text(name, id)}
+
+    @api.post("/api/config/check")
+    async def config_check(name: str = Body(), text: str = Body()):
+        return {"problems": cfg.check(name, text)}
+
+    @api.put("/api/config/file")
+    async def config_save(name: str = Body(), text: str = Body(), modified: float | None = Body(default=None)):
+        current = file_info(name)["modified"]
+        if modified and current and abs(current - modified) > 0.001:
+            raise HTTPException(409, "This file changed since you opened it. Reload it to see the new version.")
+        changed = cfg.save(name, text, "dashboard")
+        app._reloaded(changed, "dashboard")
+        return {"changed": changed, **file_info(name)}
+
+    @api.post("/api/config/restore")
+    async def config_restore(name: str = Body(), id: str = Body(default="")):
+        """Without an id, return to the bundled default."""
+        text = cfg.version_text(name, id) if id else cfg.default_text(name)
+        if not text:
+            raise ValueError("this file has no bundled default")
+        changed = cfg.save(name, text, "dashboard")
+        app._reloaded(changed, "dashboard")
+        return {"changed": changed}
+
+    @api.delete("/api/config/agents/{name}")
+    async def config_delete_agent(name: str):
+        cfg.delete_agent(name, "dashboard")
+        db.audit("dashboard", "config.change", f"deleted agents/{name}.yaml")
+        return {"ok": True}
+
+    @api.post("/api/config/reload")
+    async def config_reload():
+        return {"changed": app.reload("dashboard")}
+
+    @api.get("/api/config/export")
+    async def config_export():
+        path = await asyncio.to_thread(backup.export_config, cfg)
+        return FileResponse(path, filename=path.name)
+
+    @api.post("/api/config/import")
+    async def config_import(file: UploadFile):
+        data = await file.read(5_000_001)
+        if len(data) > 5_000_000:
+            raise HTTPException(413, "configuration archives are limited to 5 MB")
+        path = cfg.dir("run") / "import.tar.gz"
+        path.write_bytes(data)
+        try:
+            changed = backup.import_config(cfg, path, "dashboard")
+        except (OSError, EOFError, tarfile.TarError) as exc:
+            raise ValueError(f"not a readable archive: {exc}") from exc
+        finally:
+            path.unlink(missing_ok=True)
+        app._reloaded(changed, "dashboard")
+        return {"changed": changed}
+
+    # Queue and approvals
+    @api.get("/api/queue")
+    async def queue():
+        return orch.queue()
+
+    @api.get("/api/approvals")
+    async def approvals(state: str = "pending"):
+        return app.approvals.listing(state)
+
+    @api.post("/api/approvals/{ident}/{answer}")
+    async def decide(ident: str, answer: str):
+        if answer not in ("approve", "decline"):
+            raise HTTPException(404, "unknown action")
+        return {"message": await app.approvals.decide(ident, answer == "approve", OWNER, "dashboard")}
+
+    # Conversations and projects
+    @api.get("/api/conversations")
+    async def conversations(q: str = "", status: str = ""):
+        return await app.conversations.search(OWNER, q, 20) if q.strip() else app.conversations.listing(OWNER, status, 100)
+
+    @api.get("/api/conversations/{ident}")
+    async def conversation(ident: str):
+        conv = app.conversations.allowed(OWNER, ident)
+        return {**conv, "record": app.conversations.render(conv), "url": app.surface.link(conv),
+                "messages": db.all("SELECT id, role, content, author, author_name, created, model, task_id FROM messages WHERE conversation_id=? ORDER BY id DESC LIMIT 100", (ident,))[::-1]}
+
+    @api.get("/api/conversations/{ident}/export")
+    async def export_conversation(ident: str, format: str = "md"):
+        if format not in ("md", "json"):
+            raise ValueError("format must be md or json")
+        text = app.conversations.export(app.conversations.allowed(OWNER, ident), format)
+        return Response(text, media_type="text/markdown" if format == "md" else "application/json", headers={"Content-Disposition": f"attachment; filename={ident}.{format}"})
+
+    @api.post("/api/conversations/{ident}/{action}")
+    async def conversation_action(ident: str, action: str):
+        conv = app.conversations.allowed(OWNER, ident)
+        if action == "summarize":
+            await app.conversations.summarize(conv)
+        elif action == "archive":
+            return {"message": await workspace.archive_conversation(app, ident, "dashboard")}
+        elif action == "reopen":
+            app.conversations.set_status(conv, "active", "dashboard")
+        else:
+            raise HTTPException(404, "unknown action")
+        return {"message": "Done"}
+
+    @api.get("/api/projects")
+    async def projects():
+        return app.projects.listing(OWNER)
+
+    @api.post("/api/projects")
+    async def create_project(name: str = Body(), purpose: str = Body(default=""), shared: bool = Body(default=False)):
+        return app.projects.create(name, OWNER, purpose, shared)
+
+    @api.get("/api/projects/{ident}")
+    async def project(ident: str):
+        found = app.projects.get(ident)
+        return {**found, "record": app.projects.render(found)}
+
+    @api.get("/api/projects/{ident}/export")
+    async def export_project(ident: str, format: str = "md"):
+        if format not in ("md", "json"):
+            raise ValueError("format must be md or json")
+        found = app.projects.get(ident)
+        return Response(app.projects.export(found, format), media_type="text/markdown" if format == "md" else "application/json",
+                        headers={"Content-Disposition": f"attachment; filename={found['slug']}.{format}"})
+
+    @api.post("/api/projects/{ident}/{action}")
+    async def project_action(ident: str, action: str):
+        found = app.projects.get(ident)
+        if action == "summarize":
+            await app.projects.summarize(found)
+        elif action == "archive":
+            return {"message": await workspace.archive_project(app, found["id"], "dashboard")}
+        elif action in ("share", "unshare", "reopen"):
+            app.projects.update(found, OWNER, **({"status": "active"} if action == "reopen" else {"visibility": "shared" if action == "share" else "private"}))
+        else:
+            raise HTTPException(404, "unknown action")
+        return {"message": "Done"}
 
     @api.put("/api/secrets/{name}")
     async def set_secret(name: str, request: Request, response: Response, value: str = Body(embed=True)):
@@ -368,9 +536,10 @@ def create_api(app) -> FastAPI:
             sessions.revoke_all()
             response.set_cookie(COOKIE, sessions.create(request.client.host if request.client else ""), httponly=True, samesite="strict",
                                 secure=request.url.scheme == "https", path="/")
-        elif name in ("DISCORD_TOKEN", "OPENROUTER_API_KEY"):
+        elif name in ("DISCORD_TOKEN", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY"):
             cfg.secrets.set(name, value.strip())
             log.register_secrets([value.strip()])
+            app.router._health.clear()
         else:
             raise HTTPException(404, "unknown secret")
         db.audit("dashboard", "secret.set", name)

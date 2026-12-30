@@ -81,10 +81,10 @@ class SelfDev:
         if not stat:
             return "Nothing changed, so there is nothing to propose."
         self.db.set_setting("self_update.proposal", {"id": ident, "commit": head, "summary": summary, "stat": stat, "created": time.time()})
-        if not self.cfg.get("self_update.require_approval"):
+        if not self.app.approvals.needed("self_update"):
             return await self.apply("policy")
-        self.app.notify(f"{summary}\n```\n{stat[-1200:]}\n```\nTests pass. Approve it in the dashboard under Settings, or run `castellan self-update apply`.",
-                        title="Self-update proposed")
+        self.app.approvals.request("self_update", "Install a self-update", f"{summary}\n```\n{stat[-1200:]}\n```\nTests pass. It restarts me and rolls back by itself if it does not start.",
+                                   {"commit": head}, "agent")
         return "Proposed. The owner has to approve it before it is installed."
 
     async def apply(self, actor: str) -> str:
@@ -105,11 +105,15 @@ class SelfDev:
         source.close()
         dest.close()
         copy.chmod(0o600)
+        settings_copy = self.cfg.home / "run" / "pre-update-config"
+        shutil.rmtree(settings_copy, ignore_errors=True)
+        shutil.copytree(self.cfg.config_dir, settings_copy)
         # The guard must come from the version that works now, not from the update it guards.
         shutil.copy(self.source / "scripts" / "bootguard.py", self.cfg.home / "run" / "bootguard.py")
         changed = await self._git("diff", "--name-only", f"{previous}..{proposal['commit']}")
         self.state_file.write_text(json.dumps({"state": "pending", "attempts": 0, "source": str(self.source), "previous": previous,
-                                               "commit": proposal["commit"], "db": str(self.cfg.db_path), "db_copy": str(copy)}))
+                                               "commit": proposal["commit"], "db": str(self.cfg.db_path), "db_copy": str(copy),
+                                               "config": str(self.cfg.config_dir), "config_copy": str(settings_copy)}))
         await self._git("merge", "--ff-only", proposal["commit"])
         if "pyproject.toml" in changed.splitlines():
             code, out = await self._cmd(sys.executable, "-m", "pip", "install", "-q", "-e", str(self.source))
@@ -143,10 +147,10 @@ class SelfDev:
         state = json.loads(self.state_file.read_text())
         if state["state"] == "pending":
             self.state_file.write_text(json.dumps({**state, "state": "good"}))
-            self.app.notify(f"Update {state['commit'][:10]} is running.", title="Self-update")
+            self.app.notify(f"Update {state['commit'][:10]} is running.", title="Self-update", event="self_update")
         elif state["state"] == "rolled_back":
             self.state_file.write_text(json.dumps({**state, "state": "reported"}))
-            self.app.notify(f"Update {state['commit'][:10]} did not start and was rolled back.", title="Self-update")
+            self.app.notify(f"Update {state['commit'][:10]} did not start and was rolled back.", title="Self-update", event="self_update")
 
     def status(self) -> dict:
         return {"proposal": self.db.setting("self_update.proposal"), "previous": self.db.setting("self_update.previous"),

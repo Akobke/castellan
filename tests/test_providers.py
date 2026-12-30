@@ -77,7 +77,7 @@ async def test_ollama_offline(home):
 
     provider = OllamaProvider(Config(home), httpx.MockTransport(down))
     health = await provider.health()
-    assert not health.ok and health.kind == "unavailable"
+    assert not health.ok and health.kind == "network"
 
 
 # OpenRouter

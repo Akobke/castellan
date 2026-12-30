@@ -12,10 +12,10 @@ from typing import Any, Awaitable, Callable
 import jsonschema
 
 from .. import log
+from ..access import OWNER, Principal
 from ..db import new_id
 
 logger = log.get("tools")
-MAX_OUTPUT = 30_000
 
 
 @dataclass
@@ -33,6 +33,8 @@ class Tool:
     schema: dict
     fn: Callable[..., Awaitable[ToolResult | str]]
     group: str
+    owner_only: bool = False
+    once: bool = False  # repeating the same call after an interruption would act twice
 
 
 @dataclass
@@ -46,6 +48,9 @@ class RunContext:
     tainted: bool = False  # True once the run has read content from outside the host
     question: str = ""  # set by ask_owner; the task waits after the run ends
     delegating: int = 0
+    who: Principal = OWNER
+    private: bool = True  # False when other people can read the replies
+    started: float = field(default_factory=time.time)
 
     @property
     def task_id(self) -> str:
@@ -75,9 +80,9 @@ class Registry:
     def remove_group(self, group: str) -> None:
         self.tools = {n: t for n, t in self.tools.items() if t.group != group}
 
-    def tool(self, name: str, group: str, description: str, schema: dict):
+    def tool(self, name: str, group: str, description: str, schema: dict, owner_only: bool = False, once: bool = False):
         def wrap(fn):
-            self.add(Tool(name, description, schema, fn, group))
+            self.add(Tool(name, description, schema, fn, group, owner_only, once))
             return fn
 
         return wrap
@@ -124,6 +129,12 @@ class ToolSession:
             args=log.redact(json.dumps(args, default=str))[:8000], output=log.redact(output)[:8000], ok=int(ok),
             duration_ms=ms, created=time.time())
 
+    def _done_before(self, name: str, args: dict) -> str:
+        """The result of the same call from before this run was interrupted, if there was one."""
+        row = self.ctx.app.db.one("SELECT output FROM tool_calls WHERE root_id=? AND tool=? AND args=? AND ok=1 AND created<? ORDER BY id DESC LIMIT 1",
+                                  (self.ctx.task["root_id"], name, log.redact(json.dumps(args, default=str))[:8000], self.ctx.started))
+        return row["output"] if row else ""
+
     async def call(self, name: str, args: dict) -> ToolResult:
         task = asyncio.create_task(self._call(name, args))
         self._running.add(task)
@@ -146,6 +157,11 @@ class ToolSession:
         try:
             if not tool:
                 result = ToolResult(f"No tool named {name}. Available: {', '.join(self._by_name)}", ok=False)
+            elif not app.access.tool(ctx.who, tool):  # checked again here, whatever list the run was given
+                app.db.audit(ctx.who.key, "denied.tool", f"[{ctx.task_id}] {name}")
+                result = ToolResult(f"{name} is not permitted for {ctx.who.key}.", ok=False)
+            elif tool.once and (earlier := self._done_before(name, args)):
+                result = ToolResult(f"Already done earlier in this task, so it was not repeated. The result was: {earlier}")
             else:
                 jsonschema.validate(args, tool.schema)
                 result = await tool.fn(ctx, **args)
@@ -164,10 +180,12 @@ class ToolSession:
         log.event(logger, "tool call", tool=name, ok=result.ok, ms=ms)
         app.bus.publish("tool.end", task_id=ctx.task_id, agent=ctx.agent, tool=name, ok=result.ok, ms=ms)
         text = result.text
-        if len(text) > MAX_OUTPUT:
+        most = app.cfg.get("tools.max_output_chars")
+        if len(text) > most:
             path = app.cfg.dir("artifacts") / f"output-{new_id()}.txt"
             path.write_text(text)
-            text = f"{text[:MAX_OUTPUT * 2 // 3]}\n\n[... {len(text) - MAX_OUTPUT} characters omitted, full output: {path} ...]\n\n{text[-MAX_OUTPUT // 3:]}"
+            where = f", full output: {path}" if ctx.who.owner else ""
+            text = f"{text[:most * 2 // 3]}\n\n[... {len(text) - most} characters omitted{where} ...]\n\n{text[-most // 3:]}"
         if result.source:
             ctx.tainted = True
             text = wrap_external(text, result.source)

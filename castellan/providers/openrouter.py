@@ -28,7 +28,7 @@ class OpenRouterProvider(ChatProvider):
     def spent(self) -> dict[str, float]:
         now = dt.datetime.now(dt.timezone.utc)
         day = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        query = "SELECT COALESCE(SUM(cost_usd),0) FROM routing_history WHERE billing='metered' AND created>=?"
+        query = "SELECT COALESCE(SUM(cost_usd),0) FROM routing_history WHERE billing='metered' AND provider='openrouter' AND created>=?"
         return {"day": self.db.scalar(query, (day.timestamp(),)),
                 "month": self.db.scalar(query, (day.replace(day=1).timestamp(),))}
 
@@ -172,7 +172,7 @@ class OpenRouterProvider(ChatProvider):
                 cost = reserved  # cut off before usage arrived; assume the worst case was billed
             error = exc
             if isinstance(exc, httpx.HTTPError):
-                error = ProviderError("unavailable", f"OpenRouter connection failed: {type(exc).__name__}")
+                error = ProviderError("network", f"OpenRouter connection failed: {type(exc).__name__}")
             error.spent = cost
             raise error from None
         finally:
@@ -195,7 +195,7 @@ class OpenRouterProvider(ChatProvider):
             body = await self._json("POST", "/images", json={"model": model, "prompt": prompt, "n": 1})
             cost = (body.get("usage") or {}).get("cost")
         except ProviderError as exc:
-            if exc.kind == "unavailable":  # connection lost: the image may have been billed
+            if exc.kind in ("unavailable", "network"):  # connection lost: the image may have been billed
                 cost = reserved
             exc.spent = cost
             raise

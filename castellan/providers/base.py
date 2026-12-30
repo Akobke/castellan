@@ -8,20 +8,31 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable
+from typing import Any, Callable
 
 TEXT, TOOLS, VISION, IMAGE_GEN, EMBED, STRUCTURED, STREAMING = (
     "text", "tools", "vision", "image_generation", "embeddings", "structured", "streaming",
 )
 
 
+WAITING = ("rate_limited", "auth", "credentials", "billing")  # needs time or the owner, not another attempt
+DOWN = (*WAITING, "unavailable", "network")
+
+
 class ProviderError(Exception):
-    """kind: unavailable | auth | rate_limited | billing | capability | context | failed"""
+    """kind: one of
+      rate_limited  the plan's or account's usage limit; reset_at is set only when the provider told us
+      auth          the login expired or is missing        credentials  the key or token was rejected
+      billing       refused so that nothing is billed      unavailable  the provider is down
+      network       it could not be reached                capability   the model cannot do this
+      context       the conversation is too long           failed       anything else
+    """
 
     def __init__(self, kind: str, message: str, reset_at: float | None = None):
         super().__init__(message)
         self.kind = kind
         self.reset_at = reset_at
+        self.provider = ""  # filled in by the router
 
 
 @dataclass
@@ -68,6 +79,8 @@ class AgentRequest:
     session_id: str | None = None  # resume a provider session if supported
     prompt_if_resumed: str = ""  # sent instead of `messages` when resuming
     max_turns: int = 80
+    effort: str = ""
+    context_tokens: int = 0  # 0: the model's own window
     on_event: OnEvent = lambda kind, data: None
 
 
@@ -175,7 +188,7 @@ class ChatProvider(Provider):
                 {"type": "function", "function": {"name": t.name, "description": t.description, "parameters": t.schema}}
                 for t in req.tools.tools
             ]
-        budget = int((info.context_window or 8192) * 0.7)
+        budget = int(min(info.context_window or 8192, req.context_tokens or 10**9) * 0.7)
         recent: list[str] = []
 
         def account(turn: ChatTurn) -> None:

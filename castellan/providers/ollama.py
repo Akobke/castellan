@@ -34,7 +34,7 @@ class OllamaProvider(ChatProvider):
         try:
             response = await self.http.request(method, self._url(path), **kwargs)
         except httpx.HTTPError as exc:
-            raise ProviderError("unavailable", f"Ollama is not reachable: {type(exc).__name__}") from exc
+            raise ProviderError("network", f"Ollama is not reachable: {type(exc).__name__}") from exc
         if response.status_code >= 400:
             raise ProviderError("unavailable" if response.status_code >= 500 else "failed",
                                 f"Ollama {response.status_code}: {response.text[:300]}")

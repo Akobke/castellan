@@ -17,7 +17,7 @@ def test_classification(text, category):
 
 
 def test_role_and_images_win():
-    assert classify("hello", "devops")[0] == "infrastructure"
+    assert classify("hello", "infrastructure")[0] == "infrastructure"
     assert classify("what is this", has_images=True)[0] == "image_analysis"
 
 
@@ -54,7 +54,7 @@ async def test_background_work_waits_instead_of_degrading(make_app):
     app = await make_app(start=False, ollama=FakeProvider("ollama", models=("m",)))
     app.providers["claude"].state = Health(False, "limit", "rate_limited", 123.0)
     with pytest.raises(ProviderError) as err:
-        await app.router.run("coding", ask(), wait_for_primary=True)
+        await app.router.run("coding", ask(), wait=("rate_limited",))
     assert err.value.kind == "rate_limited" and err.value.reset_at == 123.0
     assert (await app.router.run("coding", ask()))[1].model.ref == "ollama/m"
 

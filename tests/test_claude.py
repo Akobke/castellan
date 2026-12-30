@@ -60,7 +60,7 @@ async def test_stops_on_paid_usage_credits_unless_allowed(fake_cli):
     fake_cli.scenario(limits={"status": "allowed_warning", "overageEnabled": True, "utilization": 0.99})
     with pytest.raises(ProviderError):
         await fake_cli.provider.run_agent(ask())
-    fake_cli.cfg.set_overrides({"claude": {"command": fake_cli.cfg.get("claude.command"), "allow_usage_credits": True}})
+    fake_cli.cfg.data["claude"]["allow_usage_credits"] = True
     fake_cli.scenario(limits={"status": "allowed", "isUsingOverage": True})
     assert (await fake_cli.provider.run_agent(ask())).text == "PONG"
 
@@ -86,7 +86,7 @@ async def test_missing_cli_and_crash(fake_cli, home):
     fake_cli.scenario(crash="Segmentation fault")
     with pytest.raises(ProviderError, match="Segmentation"):
         await fake_cli.provider.run_agent(ask())
-    fake_cli.cfg.set_overrides({"claude": {"command": "/nonexistent/claude"}})
+    fake_cli.cfg.data["claude"]["command"] = "/nonexistent/claude"
     health = await ClaudeProvider(fake_cli.cfg).health()
     assert health.kind == "unavailable" and "not found" in health.detail
 

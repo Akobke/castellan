@@ -27,13 +27,13 @@ async def test_search_ranks_relevance_and_marks_outside_content(make_app):
     await mem.add("A blog says PostgreSQL database replication needs port 5432", "fact", trust="external")
     found = await mem.search("which database runs in production")
     assert "PostgreSQL 16" in found[0]["content"] and all("Miso" not in f["content"] for f in found)
-    assert "from outside content, unverified" in await mem.context("PostgreSQL database replication port")
+    assert "from outside content, unverified" in await mem.context("PostgreSQL database replication port", ["owner"])
 
 
 async def test_owner_preferences_are_always_in_context(make_app):
     mem = (await make_app(start=False)).memory
     await mem.add("Reply in metric units", "preference", trust="owner")
-    assert "metric units" in await mem.context("something entirely different")
+    assert "metric units" in await mem.context("something entirely different", ["owner"])
 
 
 async def test_keyword_search_when_embeddings_are_down_then_reindex(make_app):
@@ -94,4 +94,4 @@ async def test_repeated_work_becomes_a_skill_proposal_once(make_app):
         await app.memory.add(f"Objective: renew the TLS certificate on host web{i}", "episode", tags="success", source_id=f"t{i}")
     assert await app.heartbeat._propose_skills() == 1
     assert await app.heartbeat._propose_skills() == 0
-    assert app.orchestrator.listing(kinds=("maintenance",))[0]["role"] == "coding"
+    assert app.orchestrator.listing(kinds=("maintenance",))[0]["role"] == "developer"

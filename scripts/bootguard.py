@@ -6,6 +6,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 
@@ -25,9 +26,28 @@ def main(home: Path) -> str:
                 Path(str(db) + suffix).unlink(missing_ok=True)
             shutil.move(db, str(db) + ".failed-update")
             shutil.copy(copy, db)
+        config, saved = Path(state.get("config", "")), Path(state.get("config_copy", ""))
+        if (saved / "VERSION").is_file() and layout(config) != layout(saved):  # the update changed the configuration's layout
+            shutil.move(config, f"{config}.failed-update-{int(time.time())}")
+            shutil.copytree(saved, config)
         state["state"] = "rolled_back"
     file.write_text(json.dumps(state))
     return state["state"]
+
+
+def layout(folder: Path) -> str:
+    file = folder / "VERSION"
+    return file.read_text().strip() if file.is_file() else ""
+
+
+def data_dir() -> Path:
+    """The same rules as castellan/config.py."""
+    env = os.environ
+    if env.get("CASTELLAN_DATA_DIR"):
+        return Path(env["CASTELLAN_DATA_DIR"]).expanduser()
+    if env.get("CASTELLAN_HOME"):
+        return Path(env["CASTELLAN_HOME"]).expanduser() / "data"
+    return Path(env.get("XDG_DATA_HOME") or Path.home() / ".local/share").expanduser() / "castellan"
 
 
 def version(path: Path) -> int:
@@ -39,8 +59,7 @@ def version(path: Path) -> int:
 
 
 if __name__ == "__main__":
-    base = Path(os.environ.get("CASTELLAN_HOME") or Path.home() / ".castellan").expanduser()
     try:
-        print("bootguard:", main(base), file=sys.stderr)
+        print("bootguard:", main(data_dir()), file=sys.stderr)
     except Exception as exc:  # never block the start
         print("bootguard failed:", exc, file=sys.stderr)
