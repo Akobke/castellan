@@ -1,31 +1,32 @@
-import { AlertTriangle, Ban, CheckCircle2, Clock, HelpCircle, Loader, Network, PauseCircle, PencilLine, X, XCircle } from "lucide-react";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 const STATES = {
-  pending: ["Queued", Clock, "quiet"], planning: ["Planning", PencilLine, "busy"], running: ["Running", Loader, "busy"],
-  delegated: ["Delegated", Network, "busy"], waiting: ["Waiting", PauseCircle, "warn"], completed: ["Completed", CheckCircle2, "good"],
-  failed: ["Failed", XCircle, "bad"], cancelled: ["Cancelled", Ban, "quiet"],
+  pending: ["Queued", "·", "quiet"], planning: ["Planning", "~", "busy"], running: ["Running", "", "busy"],
+  delegated: ["Delegated", "»", "busy"], waiting: ["Waiting", "=", "warn"], completed: ["Completed", "✓", "good"],
+  failed: ["Failed", "✗", "bad"], cancelled: ["Cancelled", "-", "quiet"],
 } as const;
 const REASONS: Record<string, string> = {
   question: "Needs your answer", paused: "Paused", rate_limited: "Waiting for the usage limit to reset", auth: "Waiting for a sign-in",
   billing: "Waiting: billing limit", network: "Waiting for the network", unavailable: "Waiting for the model provider", approval: "Needs your approval", retry: "Retrying soon",
 };
 
+/** A mark in brackets, as command line programs print it. Without a character it turns while work goes on. */
+const Mark = ({ children }: { children?: string }) => <span className={children ? "mark" : "mark spin"} aria-hidden>{children}</span>;
+
 export function State({ state, reason }: { state: string; reason?: string }) {
-  const [label, Icon, tone] = STATES[state as keyof typeof STATES] ?? [state, HelpCircle, "quiet"];
-  return <span className={`state ${tone}`}><Icon size={15} aria-hidden />{(reason && state === "waiting" && REASONS[reason]) || label}</span>;
+  const [label, mark, tone] = STATES[state as keyof typeof STATES] ?? [state, "?", "quiet"];
+  return <span className={`state ${tone}`}><Mark>{mark}</Mark>{(reason && state === "waiting" && REASONS[reason]) || label}</span>;
 }
 
 export function Status({ ok, off, children }: { ok: boolean; off?: boolean; children: ReactNode }) {
-  const Icon = off ? Ban : ok ? CheckCircle2 : AlertTriangle;
-  return <span className={`state ${off ? "quiet" : ok ? "good" : "bad"}`}><Icon size={15} aria-hidden />{children}</span>;
+  return <span className={`state ${off ? "quiet" : ok ? "good" : "bad"}`}><Mark>{off ? "-" : ok ? "✓" : "!"}</Mark>{children}</span>;
 }
 
 export function Page({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
   useEffect(() => { document.title = `${title} · Castellan`; }, [title]);
-  return <><header className="page-head"><h1>{title}</h1><div className="actions">{actions}</div></header>{children}</>;
+  return <><header className="page-head"><h1><span className="prompt" aria-hidden />{title}</h1><div className="actions">{actions}</div></header>{children}</>;
 }
 
 export function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
@@ -33,13 +34,13 @@ export function Section({ title, aside, children }: { title: string; aside?: Rea
 }
 
 export const Empty = ({ children }: { children: ReactNode }) => <p className="empty">{children}</p>;
-export const Problem = ({ children }: { children: ReactNode }) => children ? <p className="problem" role="alert"><AlertTriangle size={16} aria-hidden /><span>{children}</span></p> : null;
+export const Problem = ({ children }: { children: ReactNode }) => children ? <p className="problem" role="alert"><span className="mark" aria-hidden>!</span><span>{children}</span></p> : null;
 export const Loading = ({ error }: { error?: string }) => error ? <Problem>{error}</Problem> : <p className="empty">Loading…</p>;
 
 export function Meter({ label, percent, detail }: { label: string; percent: number; detail?: string }) {
   const high = percent >= 90;
   return <div className="meter">
-    <div className="meter-row"><span>{label}</span><span className="num">{high && <AlertTriangle size={13} aria-label="High" />}{Math.round(percent)}%</span></div>
+    <div className="meter-row"><span>{label}</span><span className="num">{high && <span role="img" aria-label="High">!</span>}{Math.round(percent)}%</span></div>
     <div className="track" role="meter" aria-label={label} aria-valuenow={Math.round(percent)} aria-valuemin={0} aria-valuemax={100}>
       <div className={high ? "fill high" : "fill"} style={{ width: `${Math.min(percent, 100)}%` }} /></div>
     {detail && <div className="hint">{detail}</div>}
@@ -64,7 +65,7 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { ref.current?.showModal(); }, []);
   return <dialog ref={ref} onClose={onClose} onClick={(e) => { if (e.target === ref.current) ref.current?.close(); }}>
-    <div className="dialog"><div className="dialog-head"><h2>{title}</h2><button className="icon" aria-label="Close" onClick={() => ref.current?.close()}><X size={18} /></button></div>{children}</div>
+    <div className="dialog"><div className="dialog-head"><h2>{title}</h2><button className="icon" aria-label="Close" onClick={() => ref.current?.close()}>×</button></div>{children}</div>
   </dialog>;
 }
 
