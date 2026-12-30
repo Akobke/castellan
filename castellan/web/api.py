@@ -121,7 +121,9 @@ def create_api(app) -> FastAPI:
         counts = {r["state"]: r["n"] for r in db.all("SELECT state, COUNT(*) n FROM tasks WHERE kind<>'chat' AND parent_id IS NULL GROUP BY state")}
         activity = db.all("SELECT c.created, c.tool, c.agent, c.ok, c.duration_ms, c.task_id, substr(c.args,1,160) args, t.title FROM tool_calls c "
                           "LEFT JOIN tasks t ON t.id=c.task_id ORDER BY c.id DESC LIMIT 15")
-        return {"version": __version__, "name": cfg.get("agent.name"), "override": cfg.get("routing.override"), "counts": counts,
+        daily = db.all("SELECT date(finished,'unixepoch','localtime') day, SUM(state='completed') completed, SUM(state='failed') failed FROM tasks "
+                       "WHERE kind<>'chat' AND parent_id IS NULL AND finished>? GROUP BY day", (time.time() - 15 * 86400,))
+        return {"daily": daily, "version": __version__, "name": cfg.get("agent.name"), "override": cfg.get("routing.override"), "counts": counts,
                 "active": db.all("SELECT id, title, state, role, model_used, kind, parent_id, depth, wait_reason, question, updated FROM tasks "
                                  "WHERE state NOT IN ('completed','failed','cancelled') ORDER BY created DESC LIMIT 30"),
                 "activity": activity, "providers": await provider_state(), "system": system_stats(), "usage": usage(),
