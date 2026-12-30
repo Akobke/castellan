@@ -34,7 +34,7 @@ from .scheduler import Scheduler
 from .selfdev import SelfDev
 from .signin import SignIn
 from .skills import Skills
-from .surface import Surface, SurfaceError
+from .surface import Surfaces, SurfaceError
 from .tools import host, manage, platform as platform_tools, workspace as workspace_tools
 from .tools.registry import Registry, safe_name
 
@@ -61,7 +61,7 @@ class App:
         self.notifier = Notifier(self)
         self.approvals = Approvals(self)
         self.signin = SignIn(self)
-        self.surface: Surface = Surface()
+        self.surfaces = Surfaces()
         self.skills = Skills(cfg, db, self.registry, self.bus)
         self.browser = Browser(cfg, self.bus)
         self.mcp = McpServer()
@@ -70,7 +70,6 @@ class App:
         self.scheduler = Scheduler(self)
         self.heartbeat = Heartbeat(self)
         self.selfdev = SelfDev(self)
-        self.discord = None
         self._tasks: list[asyncio.Task] = []
         self._stop = asyncio.Event()
         self._restart = False
@@ -79,7 +78,7 @@ class App:
         self.approvals.on("metered_provider", self._use_metered)
         self.approvals.on("self_update", self._install_update)
         self.approvals.on("protected_setting", self._protected_setting)
-        self.approvals.on("delete_channel", lambda p, actor: self.surface.manage("delete", p["channel_id"]))
+        self.approvals.on("delete_channel", lambda p, actor: self.surfaces.channels().manage("delete", p["channel_id"]))
         self.approvals.on("archive_project", lambda p, actor: workspace_tools.archive_project(self, p["project"], actor))
         self.approvals.on("archive_conversation", lambda p, actor: workspace_tools.archive_conversation(self, p["conversation"], actor))
 
@@ -226,13 +225,14 @@ class App:
         """Start background work. In a server channel it gets its own thread, so the channel stays readable."""
         self.access.check_quota(who)
         task = self.orchestrator.submit(objective, conversation_id=conv["id"] if conv else None, creator=who.key, **options)
-        if conv and thread and conv["channel"] == "discord" and conv["kind"] == "channel" and self.cfg.get("discord.task_threads") and self.surface.connected():
+        surface = self.surfaces.of(conv) if conv else None
+        if surface and thread and "threads" in surface.can and conv["kind"] == "channel" and self.cfg.get("discord.task_threads") and surface.connected():
             try:
                 kind = "research" if task["role"] == "researcher" else "ops" if task["role"] == "devops" else "task"
                 name = self.channel_name(kind, task["title"])
                 channel = conv["external_id"].partition(":")[0]
-                ident = await self.surface.create_thread(channel, name, f"**Objective:** {objective[:1500]}\nTask `{task['id']}`. I report progress and the result here.")
-                place = self.conversations.open("discord", ident, task["title"], "thread", who.key, conv["visibility"], conv["guild_id"],
+                ident = await surface.create_thread(channel, name, f"**Objective:** {objective[:1500]}\nTask `{task['id']}`. I report progress and the result here.")
+                place = self.conversations.open(surface.name, ident, task["title"], "thread", who.key, conv["visibility"], conv["guild_id"],
                                                 channel, conv["project_id"], objective[:500])
                 self.conversations.message(place, "user", objective, who.key, who.name)
                 self.conversations.write(self.conversations.relate(conv, place["id"]))
@@ -269,14 +269,15 @@ class App:
             self.conversations.write(conv)
         routes = ["thread"] if chat or task["creator"] != "owner" else self.cfg.get("notifications.routes")[event]
         for route in routes:
-            if route == "thread" and conv["channel"] == "discord":
+            if route == "thread" and self.surfaces.owns(conv):
                 shown = text if chat or task["state"] != "completed" else f"Task completed. Here is the result.\n\n{text}"
                 self.notifier.queue(conv["external_id"], {"text": shown, "title": "" if chat else task["title"], "task_id": task["id"], "kind": task["kind"],
-                                                          "state": task["state"], "note": note}, private=task["creator"] == "owner")
-            elif route != "thread" and not (route == "dm" and conv["kind"] == "dm"):
-                link = self.surface.link(conv)
+                                                          "state": task["state"], "note": note}, private=task["creator"] == "owner", channel=conv["channel"])
+            elif route != "thread":
+                link = self.surfaces.link(conv)
                 self.notifier.queue("" if route == "dm" else route, {"text": text[:600] + (f"\n{link}" if link else ""), "title": task["title"], "task_id": task["id"],
-                                                                     "kind": "notice", "state": task["state"]}, not_before=self.notifier.quiet_until())
+                                                                     "kind": "notice", "state": task["state"]}, not_before=self.notifier.quiet_until(),
+                                    skip=conv["channel"] if route == "dm" and conv["kind"] == "dm" else "")  # the owner reads it there already
         return message_id
 
     def ask(self, task: dict, question: str) -> None:
@@ -300,9 +301,9 @@ class App:
         conv = self.conversations.get(task["conversation_id"]) if task["conversation_id"] else None
         if conv:
             self.conversations.message(conv, "assistant", text, "agent", task_id=task["id"])
-            if conv["channel"] == "discord":
+            if self.surfaces.owns(conv):
                 self.notifier.queue(conv["external_id"], {"text": text, "title": "" if task["kind"] == "chat" else task["title"], "task_id": task["id"], "kind": "notice",
-                                                          "state": "waiting"}, private=task["creator"] == "owner")
+                                                          "state": "waiting"}, private=task["creator"] == "owner", channel=conv["channel"])
             self.bus.publish("chat.done", task_id=task["id"], conversation_id=conv["id"], text=text, kind="notice", state="waiting")
         elif task["creator"] == "owner" and not self.cfg.get("queue.dm_summary"):
             self.notify(text, title=task["title"], event="provider", task=task)
@@ -322,9 +323,9 @@ class App:
         conv = self.conversations.get(task["conversation_id"]) if task["conversation_id"] else None
         if conv and task["kind"] != "chat":
             self.conversations.message(conv, "assistant", text, "agent", task_id=task["id"])
-            if conv["channel"] == "discord":
+            if self.surfaces.owns(conv):
                 self.notifier.queue(conv["external_id"], {"text": text, "title": "", "task_id": task["id"], "kind": "notice", "state": "running"},
-                                    private=task["creator"] == "owner")
+                                    private=task["creator"] == "owner", channel=conv["channel"])
         if self.db.setting(f"queue.limit.{provider}"):
             self.db.set_setting(f"queue.limit.{provider}", None)
             if self.cfg.get("queue.dm_summary"):
@@ -332,7 +333,7 @@ class App:
 
     def notify(self, text: str, title: str = "", conversation_id: str | None = None, task: dict | None = None, event: str = "system",
                severity: str = "normal", buttons: list | None = None) -> None:
-        """Queue a message. It stays queued until Discord accepts it."""
+        """Queue a message. It stays queued until the chat platform accepts it."""
         self.notifier.send(text, title, event, severity, conversation_id, task, buttons)
 
     def alert_once(self, key: str, text: str, every: float = 6 * 3600) -> None:
@@ -363,11 +364,11 @@ class App:
         conv = self.conversations.get(root["conversation_id"]) if root["conversation_id"] else None
         if conv:
             self.conversations.message(conv, "assistant", caption or path.name, "agent", attachments=[{"id": ident, "name": path.name, "path": str(path)}], task_id=root["id"])
-        if conv and conv["channel"] != "discord":
+        if conv and not self.surfaces.owns(conv):
             self.bus.publish("chat.file", conversation_id=conv["id"], artifact=ident, name=path.name)
         elif conv or root["creator"] == "owner":
             self.notifier.queue(conv["external_id"] if conv else "", {"text": caption, "title": "", "task_id": root["id"], "kind": "file", "state": "", "file": str(path)},
-                                private=root["creator"] == "owner")
+                                private=root["creator"] == "owner", channel=conv["channel"] if conv else "")
 
     def store_upload(self, name: str, data: bytes, mime: str | None, who: Principal = OWNER) -> dict:
         """Keep an uploaded file. It is stored without execute permission and never run."""
@@ -396,9 +397,10 @@ class App:
             self._spawn(self.scheduler.loop(), "scheduler")
             self._spawn(self.heartbeat.loop(), "heartbeat")
             self._spawn(serve_dashboard(self), "dashboard")
-            self.discord = self.surface = DiscordBot(self)
+            self.surfaces.add(DiscordBot(self))
             self._spawn(self._upkeep(), "upkeep")
-            self._spawn(self.discord.run(), "discord")
+            for surface in self.surfaces:
+                self._spawn(surface.run(), surface.name)
             self._spawn(self._healthy_later(), "healthy")
             self._spawn(self._pulse(), "pulse")
 
@@ -406,7 +408,7 @@ class App:
         """Conversation records, digests, reminders and expired approvals, once a minute."""
         while True:
             await asyncio.sleep(60)
-            for step in (self.conversations.maintain, self.conversations.compact, self.notifier.maintain, self.approvals.expire, lambda: workspace_tools.tidy(self)):
+            for step in (self.conversations.maintain, self.conversations.compact, self.notifier.maintain, self.notifier.settle, self.approvals.expire, lambda: workspace_tools.tidy(self)):
                 try:
                     done = step()
                     if asyncio.iscoroutine(done):
@@ -419,10 +421,12 @@ class App:
         return f"{payload['path']} is now {json.dumps(self.cfg.get(payload['path']))}."
 
     async def _pulse(self) -> None:
-        """Write down what runs and whether Discord is connected, for `castellan verify`. Only when it changed."""
+        """Write down what runs and which chat platforms are connected, for `castellan verify`. Only when it changed."""
         file, written, commit = self.cfg.dir("run") / "status.json", "", await asyncio.to_thread(verify.commit)
         while True:
-            state = json.dumps({"pid": os.getpid(), "started": self.started, "commit": commit, "discord": self.discord.state, "discord_connected": self.discord.connected()})
+            discord = self.surfaces.get("discord")  # these two are read by earlier versions, for example while an update is undone
+            state = json.dumps({"pid": os.getpid(), "started": self.started, "commit": commit, "discord": discord.state, "discord_connected": discord.connected(),
+                                "platforms": {s["name"]: s for s in self.surfaces.status()}})
             if state != written:
                 part = file.with_suffix(".part")
                 part.write_text(state)
@@ -464,8 +468,8 @@ class App:
         await self.orchestrator.stop()
         await self.scheduler.stop()
         self.conversations.flush()
-        if self.discord:
-            await self.discord.close()
+        for surface in self.surfaces:
+            await surface.close()
         for task in self._tasks:
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)

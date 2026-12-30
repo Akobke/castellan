@@ -83,9 +83,9 @@ async def archive_conversation(app, ident: str, actor: str) -> str:
     except ProviderError:
         pass  # the plain record is current, a summary can follow later
     app.conversations.set_status(conv, "archived", actor)
-    if conv["channel"] == "discord" and conv["kind"] in ("thread", "channel") and ":" not in conv["external_id"]:
+    if app.surfaces.owns(conv) and conv["kind"] in ("thread", "channel") and ":" not in conv["external_id"]:
         try:
-            await app.surface.manage("archive", conv["external_id"])
+            await app.surfaces.of(conv).manage("archive", conv["external_id"])
         except SurfaceError as exc:
             return f"The record of \"{conv['title']}\" is archived. The channel was left as it is: {exc}"
     return f"Archived \"{conv['title'] or 'the conversation'}\". Its record and messages are kept."
@@ -114,16 +114,16 @@ async def delete_place(app, conv: dict, actor: str, who: Principal) -> str:
     except ProviderError:
         app.conversations.write(conv)
     if app.approvals.needed("delete_channel"):
-        app.approvals.request("delete_channel", f"Delete {conv['title'] or 'a channel'}", f"This deletes the Discord {conv['kind']} <#{channel}> and its messages there. "
+        app.approvals.request("delete_channel", f"Delete {conv['title'] or 'a channel'}", f"This deletes the {app.surfaces.of(conv).label} {conv['kind']} <#{channel}> and its messages there. "
                               "The conversation record, history, tasks and files stay with me.", {"channel_id": channel}, actor)
         return "The record is up to date. I asked the owner to confirm the deletion."
-    return await app.surface.manage("delete", channel)
+    return await app.surfaces.of(conv).manage("delete", channel)
 
 
 async def tidy(app) -> int:
     """Archive the threads of tasks that ended a while ago."""
     hours = app.cfg.get("conversations.archive_task_threads_hours")
-    if not hours or not app.surface.connected():
+    if not hours or not app.surfaces.channels().connected():
         return 0
     rows = app.db.all(
         "SELECT c.id FROM conversations c WHERE c.kind='thread' AND c.status='active' AND c.updated<? AND EXISTS(SELECT 1 FROM tasks t WHERE t.conversation_id=c.id "
@@ -136,7 +136,8 @@ async def tidy(app) -> int:
 
 async def continue_in_thread(app, who: Principal, conv: dict, title: str, opening: str, channel_id: str = "", private: bool = False) -> dict:
     """Move a discussion into a new thread. Only `opening` is posted; a private history is not copied."""
-    channel = channel_id or (conv["external_id"].partition(":")[0] if conv["channel"] == "discord" and conv["kind"] == "channel" else "")
+    surface = app.surfaces.channels()
+    channel = channel_id or (conv["external_id"].partition(":")[0] if conv["channel"] == surface.name and conv["kind"] == "channel" else "")
     if conv["kind"] == "thread" and not channel_id:
         raise ValueError("this is already a thread; name a channel to continue somewhere else")
     if not channel:
@@ -144,9 +145,9 @@ async def continue_in_thread(app, who: Principal, conv: dict, title: str, openin
     if channel_id and not who.owner:
         raise ValueError("only the owner can choose another channel")
     name = app.channel_name("conversation", title)
-    ident = await app.surface.create_thread(channel, name, opening, private=private)
+    ident = await surface.create_thread(channel, name, opening, private=private)
     visibility = "private" if private or (conv["visibility"] == "private" and not who.owner) else "server" if conv["visibility"] == "private" else conv["visibility"]
-    new = app.conversations.open("discord", ident, title[:120], "thread", who.key, visibility, conv["guild_id"] or str(app.cfg.get("discord.guild_id")), channel,
+    new = app.conversations.open(surface.name, ident, title[:120], "thread", who.key, visibility, conv["guild_id"] or surface.server_id(), channel,
                                  conv["project_id"] if visibility != "server" else None, opening[:500])
     app.conversations.message(new, "assistant", opening, "agent")
     app.conversations.write(app.conversations.relate(conv, new["id"]))  # noted on the older, possibly private side only
@@ -165,9 +166,10 @@ async def create_place(app, who: Principal, name: str, kind: str = "channel", to
         if placed:
             raise ValueError(f"the project {project['name']} already has the channel <#{placed['external_id']}>")
     title = app.channel_name({"project": "project", "research": "research", "ops": "ops"}.get(kind, "conversation"), name)
-    ident = await app.surface.create_channel(title, category, topic or purpose[:200], owner_only=not shared)
-    conv = app.conversations.open("discord", ident, name[:120], "channel", who.key, "project" if project and shared else "server" if shared else "private",
-                                  str(app.cfg.get("discord.guild_id")), "", project["id"] if project else None, purpose[:500])
+    surface = app.surfaces.channels()
+    ident = await surface.create_channel(title, category, topic or purpose[:200], owner_only=not shared)
+    conv = app.conversations.open(surface.name, ident, name[:120], "channel", who.key, "project" if project and shared else "server" if shared else "private",
+                                  surface.server_id(), "", project["id"] if project else None, purpose[:500])
     if project:
         app.projects.write(project)
     return conv, project
@@ -295,16 +297,17 @@ def register(reg: Registry) -> None:
             return ToolResult("The note is empty", ok=False)
         if name in (*app.cfg.get("workspace.live_pages"), app.cfg.get("workspace.thinking_channel")):
             return ToolResult(f"#{name} is filled automatically. Choose another channel.", ok=False)
-        known = app.db.one("SELECT external_id FROM conversations WHERE channel='discord' AND kind='thread' AND status<>'removed' AND lower(title)=lower(?) AND objective=?",
-                           (topic, f"Notes in #{name}")) if topic else None
-        place, thread = await app.surface.note(name, log.redact(text), topic, known["external_id"] if known else "")
-        guild = str(app.cfg.get("discord.guild_id"))
+        surface = app.surfaces.channels()
+        known = app.db.one("SELECT external_id FROM conversations WHERE channel=? AND kind='thread' AND status<>'removed' AND lower(title)=lower(?) AND objective=?",
+                           (surface.name, topic, f"Notes in #{name}")) if topic else None
+        place, thread = await surface.note(name, log.redact(text), topic, known["external_id"] if known else "")
+        guild = surface.server_id()
         if thread:
-            conv = app.conversations.open("discord", thread, topic, "thread", guild_id=guild, parent_channel=place, objective=f"Notes in #{name}")
+            conv = app.conversations.open(surface.name, thread, topic, "thread", guild_id=guild, parent_channel=place, objective=f"Notes in #{name}")
         else:
-            conv = app.conversations.open("discord", place if app.conversations.find("discord", place) else f"{place}:owner", f"#{name}", "channel", guild_id=guild)
+            conv = app.conversations.open(surface.name, place if app.conversations.find(surface.name, place) else f"{place}:owner", f"#{name}", "channel", guild_id=guild)
         app.conversations.message(conv, "assistant", text, "agent", task_id=ctx.task["root_id"])
-        return f"Written down in <#{thread or place}> ({app.surface.link(conv)})"
+        return f"Written down in <#{thread or place}> ({surface.link(conv)})"
 
     @reg.tool("bookmark", "conversations", "Save a bookmark to this conversation, or list this person's bookmarks (leave note out).", params(note="What to remember", link="Optional URL"))
     async def bookmark(ctx, note="", link=""):
@@ -366,18 +369,22 @@ def register(reg: Registry) -> None:
     @reg.tool("workspace_layout", "workspace", "Show the server's categories, channels and active threads with their IDs, or create missing standard channels (setup=true).",
               params(setup={"type": "boolean"}), owner_only=True)
     async def workspace_layout(ctx, setup=False):
-        return await (ctx.app.surface.setup() if setup else ctx.app.surface.structure())
+        surface = ctx.app.surfaces.channels()
+        return await (surface.setup() if setup else surface.structure())
 
     @reg.tool("manage_channel", "workspace", "Change a channel, thread or message. Actions: rename, topic, move (to a category), archive, reopen, delete, create_category, post, edit, "
               "delete_message, pin, react.",
               params(["action"], action={"type": "string", "enum": ["rename", "topic", "move", "archive", "reopen", "delete", "create_category", "post", "edit", "delete_message", "pin", "react"]},
                      channel_id="Channel or thread ID; leave out for this one", message_id="Message ID", text="New name, topic, category name, message text or emoji"), owner_only=True)
     async def manage_channel(ctx, action, channel_id="", message_id="", text=""):
-        app = ctx.app
+        app, surface = ctx.app, ctx.app.surfaces.channels()
         if action == "create_category":
-            return await app.surface.manage(action, "", text=text)
-        channel_id = channel_id or here(ctx)["external_id"].partition(":")[0]
-        conv = app.conversations.find("discord", channel_id)
+            return await surface.manage(action, "", text=text)
+        if not channel_id:
+            if here(ctx)["channel"] != surface.name:
+                return ToolResult("This conversation is not in a channel. Name the channel or thread by its ID; workspace_layout lists them.", ok=False)
+            channel_id = here(ctx)["external_id"].partition(":")[0]
+        conv = app.conversations.find(surface.name, channel_id)
         app.db.audit(f"agent:{ctx.agent}", f"channel.{action}", f"[{ctx.task_id}] {channel_id} {text[:200]}")
         if action == "archive" and conv:
             if app.approvals.needed("archive_conversation"):
@@ -387,11 +394,11 @@ def register(reg: Registry) -> None:
         if action == "delete":
             conv = conv or {"id": "", "external_id": channel_id, "title": f"channel {channel_id}", "kind": "channel"}
             if not conv["id"]:
-                conv = app.conversations.open("discord", channel_id, kind="channel", creator="owner")
+                conv = app.conversations.open(surface.name, channel_id, kind="channel", creator="owner")
             return await delete_place(app, conv, f"agent:{ctx.agent}", ctx.who)
         if action == "reopen" and conv:
             app.conversations.set_status(conv, "active", ctx.who.key)
-        return await app.surface.manage(action, channel_id, message_id=message_id, text=text)
+        return await surface.manage(action, channel_id, message_id=message_id, text=text)
 
     @reg.tool("archive_project", "workspace", "Archive a project with its channels and threads. Everything is kept and can be reopened.", params(["project"], project="Project ID or name"), owner_only=True)
     async def archive(ctx, project):

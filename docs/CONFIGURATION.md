@@ -180,6 +180,7 @@ Tool groups: `host`, `web`, `browser`, `memory`, `conversations`, `skill`, `skil
 | Setting | Default | Meaning |
 |---|---|---|
 | `notifications.routes` | see `castellan config get notifications.routes` | Where each event goes: dm, thread (where the work was requested) or #channel-name. |
+| `notifications.direct_messages` | `["discord"]` | Chat platforms on which you get direct messages. One that is not set up is replaced by one that is. |
 | `notifications.min_severity` | `"normal"` | Leave out anything less important. One of: low, normal, high, critical. |
 | `notifications.quiet_hours` | `""` | Hold notifications during these hours, for example 22:00-07:00. Critical ones still arrive. |
 | `notifications.progress` | `"normal"` | Progress in task threads: off, important (only problems and questions), normal, or detailed. One of: off, important, normal, detailed. |

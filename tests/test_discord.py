@@ -179,7 +179,7 @@ async def world(make_app):
         guild = Guild()
         bot = DiscordBot(app)
         bot.client = Client(guild, dm or Channel(500, None, "dm"))
-        app.discord = app.surface = bot
+        app.surfaces.add(bot)
         return NS(app=app, bot=bot, guild=guild, dm=bot.client.dm, room=guild.add("general"))
     return make
 

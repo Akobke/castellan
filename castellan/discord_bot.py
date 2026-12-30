@@ -19,7 +19,7 @@ from .access import Denied, Principal
 from .commands import ICONS, Commands
 from .discord_workspace import DiscordWorkspace
 from .signin import CODE
-from .surface import SurfaceError
+from .surface import Gone, SurfaceError
 from .thinking import Thinking
 
 logger = log.get("discord")
@@ -27,10 +27,6 @@ LIMIT = 1900
 MAX_UPLOAD = 9_500_000
 COLORS = {"completed": 0x2E9E6B, "failed": 0xC8453B, "waiting": 0xC98A1B}
 OPEN = ("pending", "planning", "running", "delegated", "waiting")
-
-
-class Gone(Exception):
-    """The place a message was meant for is not available."""
 
 
 def split(text: str, limit: int = LIMIT) -> list[str]:
@@ -123,13 +119,13 @@ class DiscordBot(DiscordWorkspace):
         delay = 5
         while not self._closing:
             token = self.cfg.secrets.get("DISCORD_TOKEN")
-            if not self.cfg.get("discord.enabled") or not token or not self.cfg.get("access.owner_id"):
+            if not self.configured():
                 self.state = "disabled" if not self.cfg.get("discord.enabled") else "needs a bot token and access.owner_id"
                 await asyncio.sleep(5)
                 continue
             self.state = "connecting"
             self.client = self._build()
-            workers = [asyncio.create_task(self._deliver_loop()), asyncio.create_task(self._stream_loop()), asyncio.create_task(self._status_loop()),
+            workers = [asyncio.create_task(self.deliver_loop()), asyncio.create_task(self._stream_loop()), asyncio.create_task(self._status_loop()),
                        asyncio.create_task(self.thinking.loop())]
             began = time.time()
             try:
@@ -529,30 +525,6 @@ class DiscordBot(DiscordWorkspace):
         return "Working" if self.db.scalar("SELECT COUNT(*) FROM tasks WHERE state='running'") else "Idle"
 
     # Outgoing: the outbox survives restarts and disconnects
-    async def _deliver_loop(self) -> None:
-        with self.app.bus.subscribe() as queue:
-            while True:
-                if self.connected():
-                    await self.flush()
-                with contextlib.suppress(asyncio.TimeoutError):
-                    while (await asyncio.wait_for(queue.get(), 5))["type"] != "outbox":
-                        pass
-
-    async def flush(self) -> None:
-        for row in self.db.all("SELECT * FROM outbox WHERE channel='discord' AND status='pending' AND not_before<=? ORDER BY id LIMIT 50", (time.time(),)):
-            attempts = row["attempts"] + 1
-            try:
-                await self._send(row["target"], json.loads(row["payload"]))
-                self.db.update("outbox", {"id": row["id"]}, status="sent", sent=time.time())
-            except (discord.NotFound, discord.Forbidden, Gone) as exc:
-                # The place is gone or closed to us. The owner's messages go to the owner; a member's message goes nowhere else.
-                again = bool(row["target"] and row["private"])
-                self.db.update("outbox", {"id": row["id"]}, target="" if again else row["target"], status="pending" if again else "failed", attempts=attempts, error=str(exc)[:200])
-            except (discord.HTTPException, OSError, asyncio.TimeoutError) as exc:
-                self.db.update("outbox", {"id": row["id"]}, attempts=attempts, error=str(exc)[:200], status="failed" if attempts >= 8 else "pending")
-                logger.warning("discord delivery failed (attempt %s): %s", attempts, exc)
-                return  # keep the order; try again on the next round
-
     async def _destination(self, target: str):
         """'' is the owner's direct messages, '#name' a channel of the server, anything else a channel or thread ID."""
         owner = int(self.cfg.get("access.owner_id"))
@@ -573,6 +545,12 @@ class DiscordBot(DiscordWorkspace):
         if guild is None and getattr(getattr(channel, "recipient", None), "id", owner) not in self.app.access.accounts():
             raise Gone("not the owner's direct messages")
         return channel
+
+    async def send(self, target: str, payload: dict) -> None:
+        try:
+            await self._send(target, payload)
+        except (discord.NotFound, discord.Forbidden) as exc:
+            raise Gone(str(exc)) from exc
 
     async def _send(self, target: str, payload: dict) -> None:
         channel, text = await self._destination(target), payload["text"]

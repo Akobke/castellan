@@ -9,6 +9,8 @@ import re
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from .surface import PLATFORMS
+
 CATEGORIES = ("conversation", "reasoning", "coding", "infrastructure", "research", "image_generation", "image_analysis", "embeddings",
               "classification", "background")
 PROVIDERS = ("claude", "chatgpt", "anthropic", "ollama", "openrouter", "local")
@@ -65,6 +67,12 @@ def _preferred(value: dict) -> str:
 
 def _subset(allowed: tuple) -> Check:
     return lambda value: next((f"'{v}' is not possible here; choose from {', '.join(allowed)}" for v in value if v not in allowed), "")
+
+
+def _platforms(value: list) -> str:
+    if not value:
+        return "name at least one chat platform"
+    return next((f"'{v}' is not a chat platform; choose from {', '.join(PLATFORMS)}" for v in value if v not in PLATFORMS), "")
 
 
 def _ids(value: list) -> str:
@@ -358,6 +366,7 @@ _ROWS: dict[str, list[tuple]] = {
             "system": ["#alerts"], "scheduled": ["dm"], "discovery": ["dm"], "provider": ["dm"], "self_update": ["dm"], "digest": ["dm"],
             "decision": ["#decisions"],
         }, "Where each event goes: dm, thread (where the work was requested) or #channel-name.", {"free": True, "check": _routes}),
+        ("notifications.direct_messages", ["discord"], "Chat platforms on which you get direct messages. One that is not set up is replaced by one that is.", {"check": _platforms}),
         ("notifications.min_severity", "normal", "Leave out anything less important.", {"choices": SEVERITIES}),
         ("notifications.quiet_hours", "", "Hold notifications during these hours, for example 22:00-07:00. Critical ones still arrive.", {"check": _hours}),
         ("notifications.progress", "normal", "Progress in task threads: off, important (only problems and questions), normal, or detailed.",

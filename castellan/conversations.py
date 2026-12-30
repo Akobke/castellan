@@ -272,7 +272,7 @@ class Conversations:
                     snippets[ident] = hit["content"][:240]
                     scores[ident] = scores.get(ident, 0) + 0.6 * share * (-hit["rank"] / best) + 0.2 * share
         ranked = sorted((i for i in scores if scores[i] >= 0.15), key=lambda i: -scores[i])[:limit]
-        return [{**self._row(rows[i]), "score": round(scores[i], 3), "snippet": snippets.get(i, ""), "url": self.app.surface.link(rows[i])} for i in ranked]
+        return [{**self._row(rows[i]), "score": round(scores[i], 3), "snippet": snippets.get(i, ""), "url": self.app.surfaces.link(rows[i])} for i in ranked]
 
     async def context(self, conv: dict, who: Principal, query: str) -> str:
         """Short notes about related earlier conversations for a prompt."""
@@ -291,7 +291,7 @@ class Conversations:
             condition, args = condition + " AND c.status=?", [*args, status]
         rows = self.db.all(f"SELECT c.*, (SELECT COUNT(*) FROM messages m WHERE m.conversation_id=c.id) messages FROM conversations c WHERE {condition} "
                            "ORDER BY c.updated DESC LIMIT ?", [*args, limit])
-        return [{**self._row(r), "url": self.app.surface.link(r)} for r in rows]
+        return [{**self._row(r), "url": self.app.surfaces.link(r)} for r in rows]
 
     # Decisions and bookmarks
     def decide(self, text: str, conv: dict | None, author: str, reason: str = "", project_id: str | None = None) -> int:
