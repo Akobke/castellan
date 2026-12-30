@@ -142,13 +142,13 @@ def create_api(app) -> FastAPI:
                 "active": db.all("SELECT id, title, state, role, model_used, kind, parent_id, depth, wait_reason, question, updated FROM tasks "
                                  "WHERE state NOT IN ('completed','failed','cancelled') ORDER BY created DESC LIMIT 30"),
                 "activity": activity, "providers": await provider_state(), "system": system_stats(), "usage": usage(),
-                "components": app.component_status(), "discord": app.discord.state if app.discord else "not started",
+                "components": app.component_status(), "platforms": app.surfaces.status(),
                 "heartbeat": app.heartbeat.last or db.setting("heartbeat.last")}
 
     @api.get("/api/system")
     async def system():
         return {**system_stats(), "components": app.component_status(), "providers": await provider_state(),
-                "database_bytes": cfg.db_path.stat().st_size, "discord": app.discord.state if app.discord else "not started"}
+                "database_bytes": cfg.db_path.stat().st_size, "platforms": app.surfaces.status()}
 
     @api.get("/api/events")
     async def events(request: Request):
@@ -497,7 +497,7 @@ def create_api(app) -> FastAPI:
     @api.get("/api/conversations/{ident}")
     async def conversation(ident: str):
         conv = app.conversations.allowed(OWNER, ident)
-        return {**conv, "record": app.conversations.render(conv), "url": app.surface.link(conv),
+        return {**conv, "record": app.conversations.render(conv), "url": app.surfaces.link(conv),
                 "messages": db.all("SELECT id, role, content, author, author_name, created, model, task_id FROM messages WHERE conversation_id=? ORDER BY id DESC LIMIT 100", (ident,))[::-1]}
 
     @api.get("/api/conversations/{ident}/export")

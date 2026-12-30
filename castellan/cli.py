@@ -87,8 +87,8 @@ def main(argv: list[str] | None = None) -> None:
     test = sub.add_parser("verify", help="check database, service, Discord and a test chat; costs and posts nothing")
     test.add_argument("--stage", choices=["code", "stopped", "all"], default="all", help="code: only the test chat; stopped: everything that needs no running agent")
     test.add_argument("--wait", type=float, default=0, help="seconds to wait for the service and Discord")
-    test.add_argument("--discord-optional", action="store_true", help="a missing Discord connection is only a warning")
-    test.add_argument("--was-connected", action="store_true", help="only say whether Discord is connected: yes, no or unknown")
+    test.add_argument("--discord-optional", action="store_true", help="a missing connection to a chat platform is only a warning")
+    test.add_argument("--was-connected", action="store_true", help="only say whether the chat platforms that are set up are connected: yes, no or unknown")
     update = sub.add_parser("self-update", help="manage a proposed self-update")
     update.add_argument("action", choices=["status", "apply", "rollback", "prepare"], help="prepare is used by update.sh")
     unit = sub.add_parser("service-file", help="print the service definition that install.sh installs")
@@ -120,7 +120,7 @@ def _dispatch(args) -> int | None:
         cfg = Config()
         if args.was_connected:
             state = verify.pulse(cfg)
-            print("unknown" if state is None else "yes" if state["discord_connected"] else "no")
+            print("unknown" if state is None else "yes" if verify.connected(cfg, state) else "no")
             return None
         return verify.run(cfg, args.stage, args.wait, args.discord_optional)
     if args.command == "service-file":

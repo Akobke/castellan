@@ -17,7 +17,7 @@ export function System() {
         <Meter label="Disk" percent={data.disk} detail={`${bytes(data.disk_used)} of ${bytes(data.disk_total)}`} />
       </Section>
       <Section title="Agent">
-        <div className="lines">{Object.entries(data.components).map(([n, ok]) => <div className="line" key={n}><Status ok={!!ok}>{n}</Status>{n === "discord" && <span className="hint grow">{data.discord}</span>}</div>)}</div>
+        <div className="lines">{Object.entries(data.components).map(([n, ok]) => <div className="line" key={n}><Status ok={!!ok}>{n}</Status>{data.platforms.filter((p: Row) => p.name === n).map((p: Row) => <span className="hint grow" key={n}>{p.state}</span>)}</div>)}</div>
         <dl className="facts"><dt>Running for</dt><dd>{span(data.uptime)}</dd><dt>Host up for</dt><dd>{span(data.host_uptime)}</dd><dt>Memory used by the agent</dt><dd>{bytes(data.process_memory)}</dd><dt>Child processes</dt><dd>{data.children}</dd><dt>Database</dt><dd>{bytes(data.database_bytes)}</dd></dl>
       </Section>
     </div>

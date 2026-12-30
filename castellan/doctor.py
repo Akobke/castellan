@@ -16,6 +16,7 @@ from pathlib import Path
 
 from . import container
 from .browser import DRIVER
+from .surface import PLATFORMS
 from .config import Config
 from .db import MIGRATIONS, Database
 from .providers import build
@@ -158,6 +159,10 @@ async def _discord(cfg: Config, add) -> None:
     from .discord_workspace import PERMISSIONS, permissions
 
     token, owner, guild = cfg.secrets.get("DISCORD_TOKEN"), cfg.get("access.owner_id"), cfg.get("discord.guild_id")
+    if others := [label for name, (label, ready) in PLATFORMS.items() if name != "discord" and ready(cfg)]:
+        if not token and not PLATFORMS["discord"][1](cfg):
+            add("Discord", OK, f"not used; you talk through {', '.join(others)}")
+            return
     if not token or not owner:
         add("Discord", WARN, "not configured: " + ("bot token missing (castellan set-secret DISCORD_TOKEN)" if not token else "owner id missing (castellan set-owner <id>)"))
         return
