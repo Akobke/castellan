@@ -141,3 +141,14 @@ def test_error_classification():
     assert classify_error(None, "Your credit balance is too low") == "billing"
     assert classify_error(None, "Not logged in · Please run /login") == "auth"
     assert classify_error(None, "strange") == "failed"
+
+
+async def test_stopping_a_program_that_has_just_ended_keeps_the_original_error(monkeypatch):
+    from castellan.providers import cli
+
+    def refuse(pid, sig):  # what macOS answers in that moment
+        raise PermissionError(1, "Operation not permitted")
+    proc = await asyncio.create_subprocess_exec("true")
+    monkeypatch.setattr(cli.os, "killpg", refuse)
+    await cli.CliProvider._stop(proc)
+    assert proc.returncode == 0

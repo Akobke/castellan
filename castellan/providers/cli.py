@@ -58,7 +58,7 @@ class CliProvider(Provider):
         for sig, wait in ((signal.SIGTERM, 8), (signal.SIGKILL, 5)):
             if proc.returncode is not None:
                 return
-            with contextlib.suppress(ProcessLookupError):
+            with contextlib.suppress(ProcessLookupError, PermissionError):  # macOS says "not permitted" about one that has just ended
                 os.killpg(proc.pid, sig)
             with contextlib.suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(proc.wait(), wait)
