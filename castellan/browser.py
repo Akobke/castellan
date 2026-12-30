@@ -141,6 +141,7 @@ class Browser:
                     note = f"HTTP status {response.status}\n"
             elif action == "click":
                 await target().click()
+                await asyncio.sleep(0.3)  # a new tab is reported a moment after the click
             elif action == "fill":
                 await target().fill(text)
                 if submit:
@@ -165,6 +166,12 @@ class Browser:
                 if url:
                     await page.goto(url, wait_until="domcontentloaded")
             elif action == "switch_tab":
+                for _ in range(30):  # a link may still be opening it
+                    if 0 <= tab < len(state["context"].pages):
+                        break
+                    await asyncio.sleep(0.1)
+                else:
+                    raise BrowserError(f"there is no tab {tab}; open tabs are 0 to {len(state['context'].pages) - 1}")
                 state["tab"] = tab
                 page = await self._page(state)
             elif action == "close_tab":

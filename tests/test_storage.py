@@ -97,10 +97,8 @@ def source(tmp_path):
     path = tmp_path / "install"
     (path / "scripts").mkdir(parents=True)
     (path / "scripts/bootguard.py").write_text((ROOT / "scripts/bootguard.py").read_text())
-    (path / "code.py").write_text("VALUE = 1\n")
-    (path / "test_code.py").write_text("import code_check\n")
-    (path / "code_check.py").write_text("")
-    (path / "test_code.py").write_text("def test_value():\n    ns = {}\n    exec(open('code.py').read(), ns)\n    assert ns['VALUE'] > 0\n")
+    (path / "harbour.py").write_text("VALUE = 1\n")
+    (path / "test_harbour.py").write_text("def test_value():\n    ns = {}\n    exec(open('harbour.py').read(), ns)\n    assert ns['VALUE'] > 0\n")
     git(path, "init", "-b", "main")
     git(path, "add", "-A")
     git(path, "commit", "-m", "one")
@@ -113,15 +111,15 @@ async def test_self_update_needs_tests_approval_and_can_roll_back(make_app, sour
     dev.source = source
     ident = (await dev.start()).split()[1]
     tree = app.cfg.home / "dev" / ident
-    (tree / "code.py").write_text("VALUE = -1\n")
+    (tree / "harbour.py").write_text("VALUE = -1\n")
     assert "tests fail" in await dev.propose(ident, "Break it")
-    (tree / "code.py").write_text("VALUE = 2\n")
+    (tree / "harbour.py").write_text("VALUE = 2\n")
     assert "owner has to approve" in await dev.propose(ident, "Improve it")
-    assert "VALUE = 1" in (source / "code.py").read_text()
+    assert "VALUE = 1" in (source / "harbour.py").read_text()
     await dev.apply("owner")
-    assert "VALUE = 2" in (source / "code.py").read_text()
+    assert "VALUE = 2" in (source / "harbour.py").read_text()
     await dev.rollback("owner")
-    assert "VALUE = 1" in (source / "code.py").read_text()
+    assert "VALUE = 1" in (source / "harbour.py").read_text()
 
 
 async def test_an_update_that_never_starts_is_undone(make_app, source, home):
@@ -129,14 +127,14 @@ async def test_an_update_that_never_starts_is_undone(make_app, source, home):
     dev = app.selfdev
     dev.source = source
     ident = (await dev.start()).split()[1]
-    (home / "data/dev" / ident / "code.py").write_text("VALUE = 3\n")
+    (home / "data/dev" / ident / "harbour.py").write_text("VALUE = 3\n")
     await dev.propose(ident, "Crashes on start")
     await dev.apply("owner")
     app.db.execute("PRAGMA user_version=42")  # as if the update had migrated the database
     app.db.close()
     outputs = [subprocess.run([sys.executable, home / "data/run/bootguard.py"], capture_output=True, text=True).stderr for _ in range(4)]
     assert "pending" in outputs[2] and "rolled_back" in outputs[3]
-    assert "VALUE = 1" in (source / "code.py").read_text()
+    assert "VALUE = 1" in (source / "harbour.py").read_text()
     assert Database(home / "data/castellan.db").scalar("PRAGMA user_version") == len(MIGRATIONS)
 
 

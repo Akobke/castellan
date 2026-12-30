@@ -65,6 +65,8 @@ async def test_browsing(home, site):
     text, _, _ = await browser.act("back")
     await browser.act("click", ref=ref(text, "Second"))
     assert "Pier two" in (await browser.act("switch_tab", tab=1))[0]
+    with pytest.raises(BrowserError, match="no tab 7"):
+        await browser.act("switch_tab", tab=7)
     await browser.act("close_tab")
     _, shot, _ = await browser.act("screenshot")
     assert shot[:4] == b"\x89PNG" and await browser.screenshot("default")
