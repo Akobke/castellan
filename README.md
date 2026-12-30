@@ -58,3 +58,7 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[dev]" && .venv/bin/python -
 ```
 
 The tests use simulated providers and a simulated Discord. They need no account and cost nothing. The dashboard is in `dashboard/` (`npm install`, `npm run build`); its build output is committed, so servers need no Node. After changing settings or commands, run `python scripts/make_docs.py`.
+
+## License
+
+[GNU Affero General Public License, version 3](LICENSE) (AGPL-3.0-only). You may use, change and share Castellan. If you distribute a changed version, or let others use one over a network, you must offer them its source under the same license.
