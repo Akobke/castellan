@@ -433,7 +433,7 @@ _ROWS: dict[str, list[tuple]] = {
         ("heartbeat.backup_keep", 7, "Nightly backups to keep.", {"low": 1}),
     ],
     "system/system.yaml": [
-        ("dashboard.host", "127.0.0.1", "Address the dashboard listens on. 127.0.0.1 is this machine only; 0.0.0.0 is the whole network.", {"restart": True}),
+        ("dashboard.host", "127.0.0.1", "Address the dashboard listens on. 127.0.0.1 is this machine only; 0.0.0.0 is the whole network. Not used in a container, where the image decides.", {"restart": True}),
         ("dashboard.port", 8787, "Port of the dashboard.", {"low": 1, "high": 65535, "restart": True}),
         ("dashboard.session_hours", 72, "How long a dashboard sign-in lasts.", {"low": 1, "restart": True}),
         ("dashboard.allowed_hosts", [], "Extra host names under which the dashboard is reached."),

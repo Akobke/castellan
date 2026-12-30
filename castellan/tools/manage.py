@@ -6,7 +6,7 @@ import json
 import platform
 import time
 
-from .. import __version__, backup, log, verify
+from .. import __version__, backup, container, log, verify
 from ..schema import FILES
 from .registry import Registry, ToolResult, params
 from .workspace import PROTECTED
@@ -69,7 +69,8 @@ def register(reg: Registry) -> None:
             "Outside MCP servers: " + ("; ".join(f"{m['name']} {m['state']}{', ' + m['error'] if m['error'] else ''}, {sum(bool(t['offered_as']) for t in m['tools'])} of {len(m['tools'])} tools offered"
                                                   for m in app.mcp_client.listing()) or "none"),
             f"Program: {verify.SOURCE}\nConfiguration: {cfg.config_dir}\nData: {cfg.home}\nLogs: {cfg.log_dir}",
-            f"Dashboard: http://{cfg.get('dashboard.host')}:{cfg.get('dashboard.port')}",
+            "Dashboard: http://{}:{}".format(*container.dashboard_address(cfg)),
+            *(["Runs in a container: it looks after itself, not after the host, and only the folder /data stays. " + container.UPDATE] if container.inside() else []),
             f"Configuration problems: {len(cfg.problems)}. Waiting for approval: {len(app.approvals.listing())}. "
             f"Active memories: {app.db.scalar('SELECT COUNT(*) FROM memories WHERE status=?', ('active',))}. Backups: {len(list(cfg.dir('backups').glob('*.tar.gz')))}."])
 

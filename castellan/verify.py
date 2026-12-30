@@ -16,6 +16,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from . import container
+
 SOURCE = Path(__file__).resolve().parent.parent
 KEPT = ("conversations", "messages", "projects", "decisions")  # nothing in the program deletes these
 Result = tuple[str, bool, str]
@@ -30,6 +32,8 @@ def counts(path: Path) -> dict[str, int]:
 
 
 def commit(ref: str = "HEAD") -> str:
+    if container.inside():
+        return container.commit()
     done = subprocess.run(["git", "rev-parse", ref], cwd=SOURCE, capture_output=True, text=True)
     return done.stdout.strip() if done.returncode == 0 else ""
 

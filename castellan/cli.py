@@ -9,7 +9,8 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__
+from . import __version__, container
+from .backup import open_database
 from .config import Config
 from .db import Database
 from .schema import SECRET_NAME
@@ -18,10 +19,7 @@ from .schema import SECRET_NAME
 def _open() -> tuple[Config, Database]:
     cfg = Config()
     cfg.ensure_dirs()
-    db = Database(cfg.db_path)
-    db.migrate()
-    cfg.db_path.chmod(0o600)
-    return cfg, db
+    return cfg, open_database(cfg)
 
 
 def _running(cfg: Config) -> bool:
@@ -212,6 +210,8 @@ def _dispatch(args) -> int | None:
             dev = App(cfg, db).selfdev
             if args.action == "status":
                 print(json.dumps(dev.status(), indent=2))
+            elif container.inside():
+                raise RuntimeError(container.UPDATE)
             elif args.action == "prepare":
                 if _running(cfg):  # a copy made now would miss what arrives until it stops
                     raise RuntimeError("the agent is still running; stop it first")

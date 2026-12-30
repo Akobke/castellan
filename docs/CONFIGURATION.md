@@ -271,7 +271,7 @@ Tool groups: `host`, `web`, `browser`, `memory`, `conversations`, `skill`, `skil
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `dashboard.host` | `"127.0.0.1"` | Address the dashboard listens on. 127.0.0.1 is this machine only; 0.0.0.0 is the whole network. Needs a restart. |
+| `dashboard.host` | `"127.0.0.1"` | Address the dashboard listens on. 127.0.0.1 is this machine only; 0.0.0.0 is the whole network. Not used in a container, where the image decides. Needs a restart. |
 | `dashboard.port` | `8787` | Port of the dashboard. Needs a restart. |
 | `dashboard.session_hours` | `72` | How long a dashboard sign-in lasts. Needs a restart. |
 | `dashboard.allowed_hosts` | `[]` | Extra host names under which the dashboard is reached. |

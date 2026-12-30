@@ -14,6 +14,7 @@ from pathlib import Path
 from . import __version__, log, verify
 from .access import OWNER, Access, Principal, from_key
 from .approvals import Approvals
+from .backup import open_database
 from .browser import Browser
 from .bus import Bus
 from .config import Config, ConfigError
@@ -86,9 +87,7 @@ class App:
     def create(cls, home: Path | None = None, **kwargs) -> "App":
         cfg = Config(home)
         cfg.ensure_dirs()
-        db = Database(cfg.db_path)
-        db.migrate()
-        os.chmod(cfg.db_path, 0o600)
+        db = open_database(cfg)
         log.register_secrets(cfg.secrets.values())
         return cls(cfg, db, **kwargs)
 

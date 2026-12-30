@@ -216,7 +216,8 @@ class Database:
         """Apply pending migrations, each in its own transaction. Returns the schema version."""
         version = self.conn.execute("PRAGMA user_version").fetchone()[0]
         if version > len(MIGRATIONS):
-            raise RuntimeError(f"database schema v{version} is newer than this build (v{len(MIGRATIONS)})")
+            raise RuntimeError(f"database schema v{version} is newer than this build (v{len(MIGRATIONS)}). Start the newer version again, or go back with "
+                               "`castellan restore` and the backup named before-upgrade-from-v… in the folder backups")
         for number in range(version + 1, len(MIGRATIONS) + 1):
             self.conn.executescript(f"BEGIN;{MIGRATIONS[number - 1]};PRAGMA user_version={number};COMMIT;")
         return len(MIGRATIONS)

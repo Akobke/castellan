@@ -12,7 +12,9 @@ import sqlite3
 import subprocess
 import sys
 import urllib.request
+from pathlib import Path
 
+from . import container
 from .config import Config
 from .db import MIGRATIONS, Database
 from .providers import build
@@ -22,6 +24,8 @@ OK, WARN, FAIL = "ok", "warn", "fail"
 
 
 def _service() -> tuple[str, str]:
+    if container.inside():
+        return OK, "container; Docker starts it again when it ends"
     if platform.system() == "Darwin":
         done = subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/com.castellan.agent"], capture_output=True, text=True)
         return (OK, "launchd agent is loaded") if done.returncode == 0 else (WARN, "launchd agent is not installed (run ./install.sh)")
@@ -86,15 +90,17 @@ async def checks(cfg: Config) -> list[tuple[str, str, str]]:
         from playwright.async_api import async_playwright
 
         async with async_playwright() as pw:
-            chromium = os.path.exists(pw.chromium.executable_path)
-    add("Browser", OK if chromium else WARN, "Chromium is installed" if chromium else "run: playwright install --with-deps chromium")
+            full = Path(pw.chromium.executable_path)  # <browsers>/chromium-<number>/...; the image has only the version without a window
+            chromium = full.exists() or any(any(folder.glob("chromium_headless_shell-*")) for folder in full.parents[1:4])
+    missing = "use the image variant with a browser (docs/DOCKER.md)" if container.inside() else "run: playwright install --with-deps chromium"
+    add("Browser", OK if chromium else WARN, "Chromium is installed" if chromium else missing)
 
     await _discord(cfg, add)
     _mcp(cfg, add)
 
     if not cfg.secrets.get("DASHBOARD_PASSWORD_HASH"):
         add("Dashboard password", FAIL, "run castellan set-password")
-    host, port = cfg.get("dashboard.host"), cfg.get("dashboard.port")
+    host, port = container.dashboard_address(cfg)
 
     def probe():
         with urllib.request.urlopen(f"http://{'127.0.0.1' if host == '0.0.0.0' else host}:{port}/api/session", timeout=5) as response:

@@ -9,7 +9,7 @@ import re
 import time
 from pathlib import Path
 
-from . import log
+from . import container, log
 from .db import new_id
 from .tools.registry import safe_name
 
@@ -53,7 +53,8 @@ class Browser:
         if not self.cfg.get("browser.enabled"):
             return False, "disabled in settings"
         if importlib.util.find_spec("playwright") is None:
-            return False, "Playwright is not installed (pip install playwright && playwright install chromium)"
+            return False, ("this image has no browser; use the variant with one (docs/DOCKER.md)" if container.inside() else
+                           "Playwright is not installed (pip install playwright && playwright install chromium)")
         return True, "ready"
 
     async def _session(self, name: str) -> dict:

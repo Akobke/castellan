@@ -16,7 +16,7 @@ import uvicorn
 from fastapi import Body, FastAPI, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
-from .. import __version__, backup, log
+from .. import __version__, backup, container, log
 from ..access import OWNER
 from ..commands import read_logs
 from ..config import ConfigError
@@ -663,7 +663,7 @@ def create_api(app) -> FastAPI:
 
 
 async def serve(app) -> None:
-    host, port = app.cfg.get("dashboard.host"), int(app.cfg.get("dashboard.port"))
+    host, port = container.dashboard_address(app.cfg)
     server = uvicorn.Server(uvicorn.Config(create_api(app), host=host, port=port, log_config=None, access_log=False, lifespan="off",
                                            timeout_graceful_shutdown=3))
     server.capture_signals = contextlib.nullcontext  # the application owns signal handling
