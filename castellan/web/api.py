@@ -156,7 +156,7 @@ def create_api(app) -> FastAPI:
         async def stream():
             with app.bus.subscribe() as queue:
                 yield ": connected\n\n"
-                while not await request.is_disconnected():
+                while not app.stopping and not await request.is_disconnected():
                     try:
                         event = await asyncio.wait_for(queue.get(), 15)
                         yield f"data: {json.dumps(event, default=str)}\n\n"
@@ -598,6 +598,8 @@ def create_api(app) -> FastAPI:
         rows = db.all("SELECT * FROM messages WHERE conversation_id=? ORDER BY id DESC LIMIT 100", (conv["id"],))[::-1]
         for row in rows:
             row["attachments"] = json.loads(row["attachments"])
+            ended = row["role"] == "user" and row["task_id"] and db.one("SELECT state, error FROM tasks WHERE id=? AND kind='chat'", (row["task_id"],))
+            row["problem"] = {"failed": f"Not answered: {ended['error']}", "cancelled": "Stopped"}.get(ended["state"], "") if ended else ""
         busy = db.one("SELECT id FROM tasks WHERE conversation_id=? AND kind='chat' AND state NOT IN ('completed','failed','cancelled') ORDER BY created LIMIT 1", (conv["id"],))
         return {"conversation_id": conv["id"], "messages": rows, "busy": busy["id"] if busy else None}
 

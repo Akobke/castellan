@@ -1,5 +1,5 @@
 import { Paperclip, SendHorizontal, Square, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { api, useApi, useEvents, when, type Row } from "../api";
 import { Page, Text, useActions } from "../ui";
 
@@ -36,10 +36,11 @@ export function Chat() {
     <div className="chat" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); upload(e.dataTransfer.files); }}>
       <div className="messages">
         {data && !data.messages.length && <p className="empty">Ask a question, or describe work to be done. Long work moves to a background task and reports back here.</p>}
-        {data?.messages.map((m: Row) => <article key={m.id} className={m.role}>
+        {data?.messages.map((m: Row) => <Fragment key={m.id}><article className={m.role}>
           <Text>{m.content}</Text>
           {m.attachments.map((a: Row) => <Attachment key={a.id} a={a} />)}
-          <footer title={when(m.created)}>{[m.model, when(m.created)].filter(Boolean).join(" · ")}</footer></article>)}
+          <footer title={when(m.created)}>{[m.model, when(m.created)].filter(Boolean).join(" · ")}</footer></article>
+          {m.problem && <p className="unanswered">{m.problem}</p>}</Fragment>)}
         {busy && <article className="assistant live">{stream && <Text>{stream}</Text>}<footer>{tool ? `Using ${tool}…` : stream ? "Writing…" : "Working…"}</footer></article>}
         <div ref={bottom} />
       </div>

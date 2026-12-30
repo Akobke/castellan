@@ -11,8 +11,8 @@
 | Access: owner-only direct messages, members, other servers, private memories and conversations, member files, internal network addresses | Automated tests, also at the level of single tool calls |
 | Discord: records, threads, channels, projects, status messages, live pages, approvals, commands, reconnect, outbox, `/setup` twice | Automated tests with a **simulated** Discord |
 | Configuration: validation, hot reload, versions, last working version, precedence, agents from files, export and import | Automated tests |
-| Claude Pro through the Claude Code CLI: chat with a shell tool, image understanding, delegation with independent check | Live run on macOS on 30 December 2026. All ten runs were counted to the subscription. |
-| Dashboard | Every page opened in a browser with example data, on desktop and phone width; file editor tried with a wrong and a right change |
+| Claude Pro through the Claude Code CLI: chat with a shell tool, image understanding, delegation with independent check | Live run on macOS on 30 December 2026. All runs were counted to the subscription. |
+| Dashboard | Every page looked at in a browser on desktop width, partly with example data, and measured for overflow at phone width; file editor tried with a wrong and a right change |
 | Installer on macOS | Real run in a separate home folder, without the launchd service |
 | Update, undoing a broken update, uninstall | Automated tests with a real Git repository in a temporary folder |
 <!-- linux -->

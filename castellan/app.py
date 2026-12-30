@@ -420,8 +420,12 @@ class App:
         self._restart = self._restart or restart
         self._stop.set()
 
+    stopping = False
+
     async def stop(self) -> None:
         log.event(logger, "stopping")
+        self.stopping = True
+        self.bus.publish("stopping")  # open dashboard pages hang up by themselves
         await self.orchestrator.stop()
         await self.scheduler.stop()
         self.conversations.flush()

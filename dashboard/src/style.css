@@ -119,6 +119,7 @@ tr.off td { color: var(--soft); }
 .chat { display: flex; flex-direction: column; max-width: 860px; min-height: calc(100dvh - 176px); }
 .messages { flex: 1; display: flex; flex-direction: column; gap: 22px; padding-bottom: 20px; }
 article.user { align-self: flex-end; max-width: 82%; background: light-dark(#f4e7ec, #39222d); padding: 11px 16px; border-radius: 16px 16px 4px 16px; }
+.unanswered { margin: -12px 0 0; align-self: flex-end; max-width: 82%; font-size: 13.5px; color: var(--bad-ink); overflow-wrap: anywhere; }
 article footer { font-size: 12.5px; color: var(--soft); margin-top: 5px; } article img { max-width: min(100%, 420px); border-radius: 10px; margin-top: 8px; display: block; }
 .composer { position: sticky; bottom: 0; background: var(--bg); padding: 10px 0 14px; } .composer .row { align-items: flex-end; flex-wrap: nowrap; } .composer textarea { resize: none; }
 .chip { display: inline-flex; align-items: center; gap: 6px; background: var(--raise); padding: 4px 10px; border-radius: 6px; font-size: 13px; } .chip button { min-height: 0; border: 0; padding: 2px; background: none; } .chips { margin: 8px 0; }

@@ -1,9 +1,11 @@
+import asyncio
 import json
 
 import httpx
 import pytest
 
 from castellan.providers.anthropic_api import AnthropicApiProvider
+from castellan.providers.base import ProviderError
 from castellan.web.api import create_api
 from castellan.web.auth import hash_password
 from tests.conftest import wait_state
@@ -154,3 +156,18 @@ async def test_long_discord_ids_survive_the_dashboard(owner):
     rows = (await http.get("/api/settings")).json()["settings"]
     assert next(r["value"] for r in rows if r["path"] == "access.owner_id") == ident
     assert str(owner.app.cfg.get("access.owner_id")) == ident
+
+
+async def test_a_failed_answer_is_shown_with_its_reason(owner):
+    def broken(req):
+        raise ProviderError("failed", "the model is on fire")
+    owner.app.providers["claude"].handler = broken
+    task = (await owner.post("/api/chat", json={"text": "hi"})).json()["task_id"]
+    await wait_state(owner.app, task, "failed")
+    history = (await owner.get("/api/chat")).json()
+    assert history["busy"] is None and "on fire" in history["messages"][-1]["problem"]
+
+
+async def test_live_updates_end_when_the_agent_stops(owner):
+    owner.app.stopping = True
+    assert (await asyncio.wait_for(owner.get("/api/events"), 5)).text == ": connected\n\n"
