@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import shutil
 import stat
 import sys
@@ -69,6 +70,35 @@ def default_answer(req, out):
         else:
             structured = {"operations": []}
     return AgentResult(text, structured=structured, session_id="s1", input_tokens=1, output_tokens=1)
+
+
+STAND_IN = """#!/bin/sh
+echo "$(basename "$0") $*" >> "{calls}"
+exit 97
+"""
+
+
+def stand_ins(folder: Path, calls: Path) -> Path:
+    """Programs that control services, replaced by ones that only write down how they were called."""
+    folder.mkdir()
+    for name in ("systemctl", "launchctl"):
+        (folder / name).write_text(STAND_IN.format(calls=calls))
+    (folder / "sudo").write_text('#!/bin/sh\nexec "$@"\n')  # the real one may look for programs in its own PATH
+    for tool in folder.iterdir():
+        tool.chmod(0o755)
+    return folder
+
+
+@pytest.fixture(autouse=True)
+def no_real_service(tmp_path_factory, monkeypatch):
+    """The suite also runs on machines where Castellan is installed, by hand and for self-updates. It once stopped the live service.
+    So no test finds the real programs, and a call other than asking for the state fails the test, even if the caller ignored the error."""
+    folder = tmp_path_factory.mktemp("services")
+    calls = folder / "calls"
+    monkeypatch.setenv("PATH", f"{stand_ins(folder / 'bin', calls)}:{os.environ['PATH']}")
+    yield
+    made = [c for c in (calls.read_text().splitlines() if calls.exists() else []) if not c.startswith(("systemctl is-active", "launchctl print"))]
+    assert not made, f"unexpected service control: {made}"
 
 
 @pytest.fixture

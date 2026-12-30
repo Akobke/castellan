@@ -58,6 +58,19 @@ has_systemd() { [ "$os" = Linux ] && [ -d /run/systemd/system ]; }
 
 # Service control
 service_installed() { if [ "$os" = Darwin ]; then [ -f "$plist" ]; else [ -f "$unit" ]; fi; }
+service_folder() { # the folder the installed service runs from
+  if [ "$os" = Darwin ]; then /usr/libexec/PlistBuddy -c "Print :WorkingDirectory" "$plist" 2>/dev/null || true
+  else sed -n 's/^WorkingDirectory=//p' "$unit" | head -n 1 | sed 's/%%/%/g'; fi
+}
+own_service() { # stop here if the service belongs to another copy of Castellan
+  local folder
+  service_installed || return 0
+  folder="$(service_folder)"
+  if [ -z "$folder" ] || [ "$folder" -ef "$root" ]; then return 0; fi
+  if [ ! -d "$folder" ] && ! as_root test -d "$folder"; then return 0; fi  # that copy was moved or deleted
+  die "the installed service belongs to the copy in $folder, not to this one in $root. Nothing was changed.
+$1"
+}
 service_stop() {
   service_installed || return 0
   if [ "$os" = Darwin ]; then
@@ -207,6 +220,7 @@ setup_password() {
 
 install_castellan() {
   case "$os" in Linux|Darwin) ;; *) die "Linux and macOS are supported, not $os" ;; esac
+  if [ -n "$service" ]; then own_service "To use this copy instead, run ./uninstall.sh there first; your data stays. To install this one without a service, add --no-service."; fi
   if [ "$(id -u)" = 0 ]; then note "Running as root: the agent will have full control of this machine. A normal user with sudo is safer."; ask "Continue as root?" y || exit 1; fi
   say "1. System packages"; install_packages; note "Done."
   say "2. Python environment"; make_environment; dependencies; note "Done."
@@ -290,7 +304,7 @@ To go back by hand: cd \"$root\" && git reset --hard $previous && castellan rest
 }
 
 update() {
-  updatable
+  updatable; own_service "Run ./update.sh there."
   git rev-parse '@{upstream}' >/dev/null 2>&1 || die "branch $(git branch --show-current) follows no remote branch"
   git fetch -q
   local previous target old new backup saved optional="" failure=""
@@ -327,7 +341,7 @@ update() {
 }
 
 rollback() {
-  updatable
+  updatable; own_service "Run ./update.sh --rollback there."
   local current; current="$(git rev-parse HEAD)"
   "$python" "$root/scripts/bootguard.py" --check >/dev/null || die "there is no update to undo"
   ask "Undo the last update? Messages, memories and settings stay." y || return 0
@@ -344,6 +358,7 @@ rollback() {
 
 uninstall() {
   local folders=() config logs f answer
+  own_service "To remove that one, run ./uninstall.sh there. To remove only this copy, delete its folder."
   if [ -x "$python" ]; then
     config="$(castellan config status | sed -n 's/^Configuration: *//p')"; logs="$(castellan config status | sed -n 's/^Logs: *//p')"
   else

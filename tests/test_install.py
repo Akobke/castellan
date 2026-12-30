@@ -9,12 +9,22 @@ from pathlib import Path
 import pytest
 
 from castellan import service
+from tests.conftest import stand_ins
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = [ROOT / n for n in ("get.sh", "install.sh", "uninstall.sh", "update.sh", "scripts/run.sh", "scripts/castellan.sh", "scripts/env.sh")]
 
 
+def contained(env) -> bool:
+    """Whether the installer, started with this environment, can only find stand-ins and a temporary unit file."""
+    first = Path((env or {}).get("PATH", "").split(":")[0])
+    unit = (env or {}).get("CASTELLAN_UNIT", "")
+    return bool(unit) and not unit.startswith("/etc/") and all((first / name).is_file() and str(first) not in ("/bin", "/usr/bin") for name in ("systemctl", "sudo"))
+
+
 def run(*cmd, cwd=None, env=None, ok=True, stdin=subprocess.DEVNULL):
+    if any(n in str(c) for c in cmd for n in ("install.sh", "update.sh", "get.sh")) and cmd[0] != "shellcheck" and "-n" not in cmd:
+        assert contained(env), "this would reach the real service: use the environment of the `place` fixture"
     done = subprocess.run([str(c) for c in cmd], cwd=cwd, env=env, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
     assert not ok or done.returncode == 0, done.stdout
     return done
@@ -22,10 +32,14 @@ def run(*cmd, cwd=None, env=None, ok=True, stdin=subprocess.DEVNULL):
 
 @pytest.fixture
 def place(tmp_path):
-    """A published repository, an installation cloned from it (in a folder with a space) and an empty home."""
+    """A published repository, an installation cloned from it (in a folder with a space) and an empty home.
+
+    The unit file is a temporary one and programs that control services are stand-ins. An unexpected call fails the test."""
+    calls = tmp_path / "service-calls"
+    tools = stand_ins(tmp_path / "stand-ins", calls)
     source, target, home = tmp_path / "published", tmp_path / "my agent", tmp_path / "home"
     home.mkdir()
-    env = {"PATH": os.environ["PATH"], "HOME": str(home), "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@localhost",
+    env = {"PATH": f"{tools}:{os.environ['PATH']}", "CASTELLAN_UNIT": str(tmp_path / "castellan.service"), "HOME": str(home), "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@localhost",
            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@localhost"}
     names = run("git", "ls-files", "-co", "--exclude-standard", cwd=ROOT).stdout.splitlines()
     for name in names:
@@ -44,7 +58,8 @@ def place(tmp_path):
     def publish(name, text, message="change"):
         (source / name).write_text(text)
         run("git", "commit", "-qam", message, cwd=source, env=env)
-    return target, home, env, publish
+    yield target, home, env, publish
+    assert not calls.exists(), f"unexpected service control:\n{calls.read_text()}"
 
 
 @pytest.mark.parametrize("script", SCRIPTS, ids=lambda p: p.name)
@@ -154,8 +169,77 @@ def test_uninstall_keeps_data_and_never_purges_unasked(place):
     assert "init" in run(link, "--help", env=env).stdout  # the command works through the link
     done = run(target / "uninstall.sh", "--yes", "--purge", env=env, ok=False)
     assert done.returncode == 1 and "Nothing was removed" in done.stdout and (target / ".venv").exists()
-    if sys.platform == "linux" and Path("/etc/systemd/system/castellan.service").exists():
-        pytest.skip("a real service is installed here")
     done = run(target / "uninstall.sh", "--yes", env=env)
     assert "were kept" in done.stdout and not (target / ".venv").exists() and not link.exists()
     assert (home / ".local/share/castellan/castellan.db").is_file() and (home / ".config/castellan/agent/personality.md").is_file()
+
+
+# Services
+def as_linux(env, tmp_path, systemctl="exit 0"):
+    """Play Linux with an installed service, whose control is only written down."""
+    calls = tmp_path / "service-calls"
+    for name, text in {"uname": "echo Linux", "systemctl": f'echo "$*" >> "{calls}"; {systemctl}'}.items():
+        (tmp_path / "stand-ins" / name).write_text(f"#!/bin/sh\n{text}\n")
+        (tmp_path / "stand-ins" / name).chmod(0o755)
+
+    def seen():
+        lines = calls.read_text().splitlines() if calls.exists() else []
+        calls.unlink(missing_ok=True)
+        return lines
+    return Path(env["CASTELLAN_UNIT"]), seen
+
+
+@pytest.mark.parametrize("script", ["install.sh", "update.sh", "uninstall.sh", "get.sh"])
+def test_the_real_service_is_out_of_reach_of_the_tests(place, script):
+    target, home, env, _ = place
+    for unsafe in (None, {**env, "CASTELLAN_UNIT": ""}, {**env, "CASTELLAN_UNIT": "/etc/systemd/system/castellan.service"}, {**env, "PATH": "/usr/bin:/bin"}):
+        with pytest.raises(AssertionError, match="would reach the real service"):
+            run(target / script, "--help", env=unsafe)
+    assert contained(env) and shutil.which("systemctl", path=env["PATH"]).startswith(str(home.parent))
+
+
+def test_uninstall_removes_its_own_service(place, tmp_path):
+    target, _, env, _ = place
+    unit, seen = as_linux(env, tmp_path)
+    unit.write_text(service.systemd(target))
+    run(target / "uninstall.sh", "--yes", env=env)
+    assert seen() == ["stop castellan", "disable -q castellan", "daemon-reload"] and not unit.exists()
+
+
+def test_a_second_copy_leaves_the_service_of_the_first_alone(place, tmp_path):
+    target, home, env, publish = place
+    unit, seen = as_linux(env, tmp_path)
+    live = tmp_path / "live 100%"
+    live.mkdir()
+    unit.write_text(service.systemd(live))
+    publish(".env.example", "new text\n")
+    before = run("git", "rev-parse", "HEAD", cwd=target, env=env).stdout
+    for command in (["update.sh"], ["update.sh", "--rollback"], ["uninstall.sh"], ["install.sh", "--no-claude", "--no-browser"]):
+        done = run(target / command[0], *command[1:], "--yes", env=env, ok=False)
+        assert done.returncode == 1 and f"belongs to the copy in {live}, not to this one" in done.stdout and "Nothing was changed" in done.stdout, done.stdout
+    assert seen() == [] and unit.exists() and (target / ".venv").exists() and list(home.iterdir()) == []
+    assert run("git", "rev-parse", "HEAD", cwd=target, env=env).stdout == before
+
+    live.rmdir()  # a copy that was moved or deleted does not block the one that replaces it
+    run(target / "uninstall.sh", "--yes", env=env)
+    assert "stop castellan" in seen() and not unit.exists()
+
+
+def test_the_same_folder_through_a_link_is_not_a_second_copy(place, tmp_path):
+    target, _, env, _ = place
+    unit, seen = as_linux(env, tmp_path)
+    unit.write_text(service.systemd(target))
+    (tmp_path / "link").symlink_to(target)
+    run(tmp_path / "link/uninstall.sh", "--yes", env=env)
+    assert "stop castellan" in seen()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="reads a launchd file with a macOS program")
+def test_a_second_copy_on_macos_leaves_the_service_alone(place, tmp_path):
+    target, home, env, _ = place
+    plist = home / "Library/LaunchAgents/com.castellan.agent.plist"
+    plist.parent.mkdir(parents=True)
+    (tmp_path / "live & well").mkdir()
+    plist.write_text(service.launchd(tmp_path / "live & well"))
+    done = run(target / "uninstall.sh", "--yes", env=env, ok=False)
+    assert done.returncode == 1 and "belongs to the copy in" in done.stdout and "live & well" in done.stdout and plist.exists()
