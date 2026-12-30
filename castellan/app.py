@@ -21,6 +21,7 @@ from .conversations import Conversations, Projects, slugify
 from .db import Database, new_id
 from .heartbeat import Heartbeat
 from .mcp import McpServer
+from .mcp_client import McpClient
 from .memory import Memory
 from .notify import Notifier
 from .orchestrator import Orchestrator
@@ -63,6 +64,7 @@ class App:
         self.skills = Skills(cfg, db, self.registry, self.bus)
         self.browser = Browser(cfg, self.bus)
         self.mcp = McpServer()
+        self.mcp_client = McpClient(self)
         self.orchestrator = Orchestrator(self)
         self.scheduler = Scheduler(self)
         self.heartbeat = Heartbeat(self)
@@ -107,15 +109,25 @@ class App:
         for provider in self.providers.values():
             if hasattr(provider, "_cache"):
                 provider._cache = (0, [])
+        self.mcp_client.wake()
         if changed:
             self.db.audit(actor, "config.change", ", ".join(changed))
             self.bus.publish("settings.changed", keys=changed)
 
+    def secrets_changed(self) -> None:
+        """Known to the log before anything uses them."""
+        log.register_secrets(self.cfg.secrets.values())
+        self.router._health.clear()
+        self.mcp_client.wake()
+
     async def _watch_config(self) -> None:
-        """Pick up edits to the configuration folder. An invalid one changes nothing and is reported once."""
+        """Pick up edits to the configuration folder and new secrets. An invalid file changes nothing and is reported once."""
         while True:
             await asyncio.sleep(2)
             try:
+                if self.cfg.secrets.changed():
+                    self.cfg.secrets.reload()
+                    self.secrets_changed()
                 if self.cfg.changed():
                     await asyncio.sleep(0.5)  # let an editor finish writing
                     log.event(logger, "configuration reloaded", changed=self.reload())
@@ -377,6 +389,7 @@ class App:
                         title="Configuration problem", severity="high")
         self._spawn(self.orchestrator.loop(), "orchestrator")
         self._spawn(self._watch_config(), "configuration")
+        self._spawn(self.mcp_client.loop(), "MCP servers")
         if interfaces:
             from .discord_bot import DiscordBot
             from .web.api import serve as serve_dashboard
@@ -457,6 +470,7 @@ class App:
         for task in self._tasks:
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
+        await self.mcp_client.stop()
         await self.browser.stop()
         await self.mcp.stop()
         for provider in self.providers.values():

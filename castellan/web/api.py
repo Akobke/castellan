@@ -19,7 +19,9 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from .. import __version__, backup, log
 from ..access import OWNER
 from ..commands import read_logs
-from ..config import SECRET_KEYS, ConfigError
+from ..config import ConfigError
+from ..mcp_client import agents_without_group
+from ..schema import SECRET_NAME
 from ..providers.base import LABELS, ProviderError
 from ..schema import CATEGORIES
 from ..tools import workspace
@@ -316,6 +318,10 @@ def create_api(app) -> FastAPI:
         db.audit("dashboard", "skill.remove", name)
         return {"ok": True}
 
+    @api.get("/api/mcp")
+    async def mcp_servers():
+        return {"servers": app.mcp_client.listing(), "agents_without": agents_without_group(cfg) if cfg.get("mcp.servers") else []}
+
     # Schedule
     @api.get("/api/jobs")
     async def jobs():
@@ -387,7 +393,7 @@ def create_api(app) -> FastAPI:
     # Settings
     @api.get("/api/settings")
     async def settings():
-        return {"secrets": {k: bool(cfg.secrets.get(k)) for k in SECRET_KEYS}, "settings": exact(cfg.describe()),
+        return {"secrets": {k: bool(cfg.secrets.get(k)) for k in cfg.secrets.names()}, "settings": exact(cfg.describe()),
                 "folders": {"config": str(cfg.config_dir), "data": str(cfg.home), "logs": str(cfg.log_dir)}, "self_update": app.selfdev.status()}
 
     @api.patch("/api/settings")
@@ -555,10 +561,10 @@ def create_api(app) -> FastAPI:
             sessions.revoke_all()
             response.set_cookie(COOKIE, sessions.create(request.client.host if request.client else ""), httponly=True, samesite="strict",
                                 secure=request.url.scheme == "https", path="/")
-        elif name in ("DISCORD_TOKEN", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY"):
-            cfg.secrets.set(name, value.strip())
+        elif name in ("DISCORD_TOKEN", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY") or SECRET_NAME.fullmatch(name):
             log.register_secrets([value.strip()])
-            app.router._health.clear()
+            cfg.secrets.set(name, value.strip())
+            app.secrets_changed()
         else:
             raise HTTPException(404, "unknown secret")
         db.audit("dashboard", "secret.set", name)

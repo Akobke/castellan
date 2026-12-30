@@ -66,6 +66,8 @@ def register(reg: Registry) -> None:
             f"{cfg.get('agent.name')}, Castellan {__version__} ({(await asyncio.to_thread(verify.commit))[:7]}) on {platform.node()}, running since {_day(app.started)}",
             f"Discord: {app.discord.state if getattr(app, 'discord', None) else 'not started'}",
             "Models: " + ", ".join(f"{n} {'ready' if h.ok else 'not ready'}" for n, h in states.items() if n != "local"),
+            "Outside MCP servers: " + ("; ".join(f"{m['name']} {m['state']}{', ' + m['error'] if m['error'] else ''}, {sum(bool(t['offered_as']) for t in m['tools'])} of {len(m['tools'])} tools offered"
+                                                  for m in app.mcp_client.listing()) or "none"),
             f"Program: {verify.SOURCE}\nConfiguration: {cfg.config_dir}\nData: {cfg.home}\nLogs: {cfg.log_dir}",
             f"Dashboard: http://{cfg.get('dashboard.host')}:{cfg.get('dashboard.port')}",
             f"Configuration problems: {len(cfg.problems)}. Waiting for approval: {len(app.approvals.listing())}. "

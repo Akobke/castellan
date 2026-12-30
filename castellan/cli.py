@@ -12,6 +12,7 @@ from pathlib import Path
 from . import __version__
 from .config import Config
 from .db import Database
+from .schema import SECRET_NAME
 
 
 def _open() -> tuple[Config, Database]:
@@ -43,12 +44,15 @@ def main(argv: list[str] | None = None) -> None:
     password = sub.add_parser("set-password", help="set the dashboard password")
     password.add_argument("--stdin", action="store_true", help="read it from standard input")
     secret = sub.add_parser("set-secret", help="store a credential (value from a prompt or standard input)")
-    secret.add_argument("name", choices=["DISCORD_TOKEN", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY"])
+    secret.add_argument("name", help="DISCORD_TOKEN, OPENROUTER_API_KEY, ANTHROPIC_API_KEY, or MCP_<NAME> for an outside MCP server")
     owner = sub.add_parser("set-owner", help="set the Discord user ID that owns this agent")
     owner.add_argument("id")
     more = sub.add_parser("accounts", help="your other Discord accounts, with the same full access")
     more.add_argument("action", nargs="?", default="list", choices=["list", "add", "remove"])
     more.add_argument("id", nargs="?", default="")
+    outside = sub.add_parser("mcp", help="outside MCP servers, configured in tools/mcp.yaml").add_subparsers(dest="action", required=True)
+    outside.add_parser("list", help="servers, their state and the tools agents get from them")
+    outside.add_parser("test", help="connect to one server now and list its tools; starts its program for a moment").add_argument("name")
     sub.add_parser("discord-invite", help="print the link that invites the bot with the permissions it needs")
     billing = sub.add_parser("api-billing", help="Anthropic API billing, which is off unless you enable it")
     billing.add_argument("action", choices=["status", "enable", "disable"])
@@ -151,7 +155,11 @@ def _dispatch(args) -> int | None:
             cfg.secrets.set("DASHBOARD_PASSWORD_HASH", hash_password(value))
             db.execute("DELETE FROM web_sessions")
             print("Password set.")
+        elif args.command == "mcp":
+            return _mcp(cfg, args)
         elif args.command == "set-secret":
+            if args.name not in cfg.secrets.names() and not SECRET_NAME.fullmatch(args.name) or args.name == "DASHBOARD_PASSWORD_HASH":
+                raise ValueError("use DISCORD_TOKEN, OPENROUTER_API_KEY, ANTHROPIC_API_KEY, or MCP_<NAME> with capital letters, digits and _ (castellan set-password for the dashboard)")
             value = getpass.getpass(f"{args.name}: ") if sys.stdin.isatty() else sys.stdin.readline().strip()
             cfg.secrets.set(args.name, value.strip())
             print("Stored.")
@@ -217,6 +225,44 @@ def _dispatch(args) -> int | None:
                 print("Restart the service to activate it.")
     finally:
         db.close()
+    return None
+
+
+def _mcp(cfg: Config, args) -> int | None:
+    from . import log, mcp_client
+
+    log.register_secrets(cfg.secrets.values())
+    if args.action == "test":
+        server, problem = asyncio.run(mcp_client.probe(cfg, args.name))
+        for tool in server.tools:
+            print(f"{'+' if server.offered(tool.name) else '-'} {mcp_client.plain(tool.name, 100)}{' (only reads)' if server.reads_only(tool) else ''}: {mcp_client.plain(tool.description, 150)}")
+            if server.offered(tool.name):
+                try:
+                    mcp_client.clean_schema(tool.input_schema)
+                except ValueError as exc:
+                    print(f"  not usable: {exc}")
+        for line in server.stderr[-5:] if problem else []:
+            print(f"  it wrote: {line}")
+        if problem:
+            raise RuntimeError(f"{args.name}: {problem}")
+        offered = sum(server.offered(t.name) for t in server.tools)
+        print(f"\n{args.name} works. {offered} of {len(server.tools)} tools are allowed (+). Change allow_tools in tools/mcp.yaml to offer others.")
+        return None
+    running = mcp_client.running_state(cfg)
+    states = {s["name"]: s for s in running or []}
+    for name, conf in cfg.get("mcp.servers").items():
+        conf, state = mcp_client.settings(conf), states.get(name)
+        tools = [t["offered_as"] for t in state["tools"] if t["offered_as"]] if state else []
+        print(f"{name}  {conf['transport']}  {'off' if not conf['enabled'] else state['state'] if state else 'the agent is not running' if running is None else 'new'}"
+              + (f": {state['error']}" if state and state["error"] else ""))
+        print(f"  tools for agents: {', '.join(tools) or 'none'}" + ("" if conf["allow_tools"] else "  (allow_tools is empty; castellan mcp test shows what there is)"))
+        for tool in state["tools"] if state else []:
+            if tool["why_not"] not in ("", "denied", "not in allow_tools"):
+                print(f"  left out: {tool['name']}: {tool['why_not']}")
+    if not cfg.get("mcp.servers"):
+        print("No MCP servers are configured. docs/MCP.md shows how.")
+    elif missing := mcp_client.agents_without_group(cfg):
+        print(f"\nThese agents do not get the tools, because you edited their files before: {', '.join(missing)}.\nAdd mcp to the line `tools: [...]` in agents/<name>.yaml.")
     return None
 
 

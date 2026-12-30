@@ -90,6 +90,7 @@ async def checks(cfg: Config) -> list[tuple[str, str, str]]:
     add("Browser", OK if chromium else WARN, "Chromium is installed" if chromium else "run: playwright install --with-deps chromium")
 
     await _discord(cfg, add)
+    _mcp(cfg, add)
 
     if not cfg.secrets.get("DASHBOARD_PASSWORD_HASH"):
         add("Dashboard password", FAIL, "run castellan set-password")
@@ -108,6 +109,31 @@ async def checks(cfg: Config) -> list[tuple[str, str, str]]:
     if db:
         db.close()
     return out
+
+
+def _mcp(cfg: Config, add) -> None:
+    """Outside MCP servers, as the running agent sees them. Starts none of them; `castellan mcp test` does."""
+    from . import mcp_client
+
+    states = {s["name"]: s for s in mcp_client.running_state(cfg) or []}
+    for name, conf in cfg.get("mcp.servers").items():
+        conf, state = mcp_client.settings(conf), states.get(name)
+        if not conf["enabled"]:
+            continue
+        wanted = [v["secret"] for part in ("env", "headers") for v in conf[part].values() if isinstance(v, dict)]
+        if missing := [s for s in wanted if not cfg.secrets.get(s)]:
+            add(f"MCP server {name}", FAIL, f"castellan set-secret {missing[0]}")
+        elif conf["transport"] == "stdio" and not shutil.which(conf["command"], path=mcp_client.child_env()["PATH"]):
+            add(f"MCP server {name}", FAIL, f"the program {conf['command']} was not found")
+        elif not state:
+            add(f"MCP server {name}", WARN, f"not connected, because the agent is not running; try castellan mcp test {name}")
+        elif state["state"] != "ready":
+            add(f"MCP server {name}", WARN, state["error"] or "still starting")
+        else:
+            offered = sum(bool(t["offered_as"]) for t in state["tools"])
+            add(f"MCP server {name}", OK if offered else WARN, f"connected, {offered} of {len(state['tools'])} tools offered" + ("" if offered else "; name some in allow_tools"))
+    if cfg.get("mcp.servers") and (without := mcp_client.agents_without_group(cfg)):
+        add("MCP tools", WARN, f"not used by {', '.join(without)}: their files were edited before; add mcp to the line `tools: [...]` in agents/<name>.yaml")
 
 
 async def _discord(cfg: Config, add) -> None:
