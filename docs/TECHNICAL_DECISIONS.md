@@ -16,6 +16,7 @@
 | Private memory stays out of shared channels, also for the owner | Others read along | The agent knows less there |
 | A run that has read outside content cannot change settings | Text on a website must not reconfigure the agent | You sometimes repeat a request |
 | No command blocklist for the owner | You asked for full administration. Blocklists are easy to get around and give false safety. | The log is the control: every command, its output and its cause are kept |
+| Protected settings by request, not by the agent | Plain words are enough, but the decision is a button only the owner can press | One more step |
 | Built dashboard is committed | Servers need no Node | Build before committing |
 | Name | Anthropic's terms do not allow Claude in product names. A castellan keeps a castle. | |
 

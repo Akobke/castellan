@@ -32,6 +32,10 @@ The installer gets a private Python when the system's is too old, sets up the br
 - **Dashboard:** http://127.0.0.1:8787. From another computer: `ssh -L 8787:127.0.0.1:8787 you@server`.
 - **Command line:** `castellan task "Check why the backups grew"`, `castellan tasks`.
 
+## Manage it in plain words
+
+"Don't disturb me between ten and seven", "make a reviewer agent for Terraform", "why did you use this model?", "is everything all right?" The built-in `castellan` skill knows how everything works and where it is set, in Discord and in the dashboard's chat. Changes are checked first and every version is kept. Security and billing settings become a request that you approve with a button. Passwords and keys never go through a conversation; the skill tells you the command.
+
 ## Make it yours
 
 Everything is in text files outside the program folder, `~/.config/castellan`: personality, instructions, agents, providers, Discord behaviour, notifications. Edit them there, in the dashboard, or ask the agent. Changes are checked first and used within seconds; an invalid file never replaces a working one. See [docs/CONFIGURATION.md](docs/CONFIGURATION.md).

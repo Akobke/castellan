@@ -33,6 +33,7 @@ One Python process (asyncio) with a SQLite database. No broker, no container, no
 | `notify.py` | Routes, severity, quiet hours, digest, outbox |
 | `heartbeat.py`, `scheduler.py` | Checks without a model, standing instructions, cron and one-time jobs, upkeep |
 | `verify.py` | Checks after an update, including a test message in a temporary home with a stand-in model |
+| `tools/manage.py`, `skills_builtin/castellan/` | Looking at and changing Castellan in plain words |
 | `selfdev.py`, `scripts/bootguard.py` | Self-updates in a worktree, tests, approval, rollback |
 | `web/` | API and the built dashboard |
 

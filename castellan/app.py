@@ -33,7 +33,7 @@ from .selfdev import SelfDev
 from .signin import SignIn
 from .skills import Skills
 from .surface import Surface, SurfaceError
-from .tools import host, platform as platform_tools, workspace as workspace_tools
+from .tools import host, manage, platform as platform_tools, workspace as workspace_tools
 from .tools.registry import Registry, safe_name
 
 logger = log.get("app")
@@ -52,6 +52,7 @@ class App:
         host.register(self.registry)
         platform_tools.register(self.registry)
         workspace_tools.register(self.registry)
+        manage.register(self.registry)
         self.memory = Memory(cfg, db, self.router, self.bus, self.access)
         self.conversations = Conversations(self)
         self.projects = Projects(self)
@@ -74,6 +75,7 @@ class App:
         self.approvals.on("enable_api_billing", lambda p, actor: self._api_billing(actor))
         self.approvals.on("metered_provider", self._use_metered)
         self.approvals.on("self_update", self._install_update)
+        self.approvals.on("protected_setting", self._protected_setting)
         self.approvals.on("delete_channel", lambda p, actor: self.surface.manage("delete", p["channel_id"]))
         self.approvals.on("archive_project", lambda p, actor: workspace_tools.archive_project(self, p["project"], actor))
         self.approvals.on("archive_conversation", lambda p, actor: workspace_tools.archive_conversation(self, p["conversation"], actor))
@@ -401,6 +403,10 @@ class App:
                         await done
                 except Exception:
                     logger.exception("upkeep step failed")
+
+    def _protected_setting(self, payload: dict, actor: str) -> str:
+        self.configure({payload["path"]: payload["value"]}, actor)
+        return f"{payload['path']} is now {json.dumps(self.cfg.get(payload['path']))}."
 
     async def _pulse(self) -> None:
         """Write down what runs and whether Discord is connected, for `castellan verify`. Only when it changed."""

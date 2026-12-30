@@ -12,6 +12,7 @@ from pathlib import Path
 from ..access import Principal
 from ..conversations import slugify, when
 from ..providers.base import ProviderError
+from ..schema import SETTINGS, problem_with
 from ..surface import SurfaceError
 from .registry import Registry, RunContext, ToolResult, params, safe_name
 
@@ -19,6 +20,11 @@ from .registry import Registry, RunContext, ToolResult, params, safe_name
 PROTECTED = ("access.", "approvals.", "anthropic.", "overrides.", "self_update.", "dashboard.", "discord.guild_id", "discord.enabled",
              "claude.allow_usage_credits", "claude.command", "openrouter.enabled", "openrouter.daily_limit_usd", "openrouter.monthly_limit_usd",
              "openrouter.allowed_models", "openrouter.url", "ollama.url")
+
+
+# Not even by a request: a wrong click would lock the owner out or could cost money.
+NEVER_API = "Anthropic API billing has its own confirmation: /provider-enable-api or castellan api-billing."
+NEVER = {"access.owner_id": "Run castellan set-owner on the main machine.", "approvals.required": "Change it in the dashboard."}
 
 
 def member_folder(app, who: Principal) -> Path:
@@ -377,8 +383,6 @@ def register(reg: Registry) -> None:
     # Settings
     @reg.tool("explain_setting", "conversations", "Explain which value of a setting applies here and why. For the model in use, leave path out.", params(path="Setting such as routing.default"))
     async def explain_setting(ctx, path="routing.default"):
-        from ..schema import SETTINGS
-
         if not ctx.who.owner and path != "routing.default":
             return ToolResult("Settings are visible to the owner only.", ok=False)
         if path not in SETTINGS:
@@ -412,7 +416,8 @@ def register(reg: Registry) -> None:
         ref = app.set_model(model, ctx.who.key, ctx.who, where, hours * 3600 if hours else None)
         return f"{ref} is now used for {scope}{f' for {hours:g} hours' if hours else ''}"
 
-    @reg.tool("settings", "settings", "Look up settings, or change one that the owner asked for in this conversation. Give no path to list them all.",
+    @reg.tool("settings", "settings", "Look up settings, or change one that the owner asked for in this conversation. Give no path to list them all. A null value returns to the default. "
+              "A protected setting becomes a request that the owner approves with a button in Discord or in the dashboard.",
               params(path="section.key", value={"description": "New value; leave out to read"}), owner_only=True)
     async def settings(ctx, path="", **given):
         cfg = ctx.app.cfg
@@ -423,8 +428,17 @@ def register(reg: Registry) -> None:
             return "\n".join(f"{d['path']} = {json.dumps(d['value'])} ({d['source']}): {d['help']}" for d in rows) or "No such setting"
         if ctx.task["kind"] != "chat" or ctx.tainted:
             return ToolResult("Settings can only be changed in a conversation with the owner that has not read outside content.", ok=False)
+        exact = next((d for d in rows if d["path"] == path), None)
+        if exact is None:
+            return ToolResult(f"There is no setting {path}. Look it up first.", ok=False)
+        if path in NEVER or path.startswith("anthropic."):
+            return ToolResult(f"{path} cannot be changed from here. {NEVER.get(path, NEVER_API)}", ok=False)
         if path.startswith(PROTECTED):
-            return ToolResult(f"{path} is protected. The owner changes it in the configuration files or the dashboard.", ok=False)
+            if given["value"] is not None and (problem := problem_with(SETTINGS[path], given["value"])):
+                return ToolResult(f"{path}: {problem}", ok=False)
+            asked = ctx.app.approvals.request("protected_setting", f"Change {path}", f"{exact['help']}\n\nNow: `{json.dumps(exact['value'])}`\nNew: `{json.dumps(given['value'])}`"
+                                              + (" (the default)" if given["value"] is None else ""), {"path": path, "value": given["value"]}, ctx.who.key)
+            return ToolResult(f"{path} is protected, so nothing has changed yet. Request {asked['id']} waits for the owner's approval in Discord or in the dashboard.", ok=False)
         ctx.app.configure({path: given["value"]}, f"agent:{ctx.agent}")
-        return f"{path} is now {json.dumps(cfg.get('.'.join(path.split('.')[:2])))}"
+        return f"{path} is now {json.dumps(cfg.get(path))}" + (". It is used after a restart." if exact["restart"] else "")
 
