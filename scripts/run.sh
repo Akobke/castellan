@@ -7,4 +7,4 @@ guard="$data/run/bootguard.py"
 [ -f "$guard" ] || guard="$root/scripts/bootguard.py"
 "$python" "$guard" || true
 cd "$root"
-exec "$python" -m castellan serve
+exec "$python" -P -m castellan serve

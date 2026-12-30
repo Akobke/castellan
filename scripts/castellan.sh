@@ -8,4 +8,4 @@ while [ -L "$self" ]; do
 done
 # shellcheck source=scripts/env.sh
 . "$(dirname "$self")/env.sh"
-exec "$python" -m castellan "$@"
+exec "$python" -P -m castellan "$@"  # -P: never load code from the folder it is called in

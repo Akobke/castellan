@@ -77,6 +77,24 @@ def test_service_files_quote_awkward_paths():
     assert plist["ProgramArguments"][1] == f"{root}/scripts/run.sh" and plist["KeepAlive"] and plist["StandardOutPath"] == "/logs/service.log"
 
 
+def test_the_service_uses_the_folders_of_the_installing_shell(monkeypatch):
+    for name in service.FOLDERS:
+        monkeypatch.delenv(name, raising=False)
+    assert "XDG_" not in service.systemd()
+    monkeypatch.setenv("XDG_CONFIG_HOME", "/my conf")
+    assert '"XDG_CONFIG_HOME=/my conf"' in service.systemd()
+    assert plistlib.loads(service.launchd().encode())["EnvironmentVariables"]["XDG_CONFIG_HOME"] == "/my conf"
+
+
+def test_the_command_runs_its_own_code_in_any_folder(place, tmp_path):
+    target, home, env, _ = place
+    (tmp_path / "other/castellan").mkdir(parents=True)
+    for name in ("__init__.py", "__main__.py"):
+        (tmp_path / "other/castellan" / name).write_text("raise SystemExit('the wrong copy')\n")
+    unit = run(target / "scripts/castellan.sh", "service-file", "systemd", cwd=tmp_path / "other", env=env).stdout
+    assert f"{target}/scripts/run.sh" in unit
+
+
 def test_check_reports_and_changes_nothing(place):
     target, home, env, _ = place
     shutil.rmtree(target / ".venv")
