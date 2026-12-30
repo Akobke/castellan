@@ -209,6 +209,14 @@ setup_discord() {
   castellan discord-invite || true
 }
 
+setup_telegram() {
+  if grep -q '^CASTELLAN_TELEGRAM_TOKEN=' "$data/secrets/castellan.env" 2>/dev/null; then note "Already configured."; return 0; fi
+  if ! interactive || ! ask "Set up Telegram too? You need a bot token (docs/TELEGRAM.md shows how)." n; then note "Optional, also later: docs/TELEGRAM.md"; return 0; fi
+  note "The token is stored in $data/secrets, readable only by you."
+  castellan set-secret TELEGRAM_TOKEN || return 0
+  pair=1
+}
+
 setup_password() {
   local tries
   for tries in 1 2 3; do
@@ -243,10 +251,13 @@ install_castellan() {
   if grep -q '^DASHBOARD_PASSWORD_HASH=' "$data/secrets/castellan.env" 2>/dev/null; then note "Already set."
   elif interactive; then setup_password
   else note "Set it with: castellan set-password"; fi
-  say "7. Discord"; setup_discord
+  say "7. Discord and Telegram"; setup_discord; setup_telegram
   say "8. Service"
   if [ -n "$service" ]; then service_install; else note "Skipped. Start the agent with: scripts/run.sh"; fi
   if [ -n "$service" ]; then if wait_ready 60; then note "The agent is running."; else note "The agent does not answer yet. Look at: castellan doctor"; fi; fi
+  if [ -n "${pair:-}" ]; then
+    if [ -z "$service" ] || ! castellan telegram-pair; then note "Pair your Telegram account while the agent runs: castellan telegram-pair"; fi
+  fi
   say "9. Check"; castellan doctor || true
   say "Next steps"
   note "Dashboard:      http://127.0.0.1:$(port)"

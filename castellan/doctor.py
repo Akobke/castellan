@@ -90,6 +90,7 @@ async def checks(cfg: Config) -> list[tuple[str, str, str]]:
     add("Browser", *await _browser())
 
     await _discord(cfg, add)
+    await _telegram(cfg, add)
     _mcp(cfg, add)
 
     if not cfg.secrets.get("DASHBOARD_PASSWORD_HASH"):
@@ -198,6 +199,34 @@ async def _discord(cfg: Config, add) -> None:
         add("Discord server", OK if not missing else FAIL, f"{info['name']}" + (f", missing permissions: {', '.join(missing)}" if missing else ", all permissions granted"))
     except Exception as exc:
         add("Discord server", FAIL, f"the bot is not in server {guild} ({exc}); invite it with the link from castellan discord-invite")
+
+
+async def _telegram(cfg: Config, add, transport=None) -> None:
+    """Token, pairing and settings of the bot, read from Telegram. Fetches no messages, so the running agent is not disturbed."""
+    from .telegram_api import Api, TelegramError
+
+    token = cfg.secrets.get("TELEGRAM_TOKEN")
+    if not token or not cfg.get("telegram.enabled"):
+        add("Telegram", OK, "not used" if not token else "turned off (telegram.enabled)")
+        return
+    api = Api(token, transport)
+    try:
+        me = await api.call("getMe", wait=10)
+        hook = await api.call("getWebhookInfo", wait=10)
+    except TelegramError as exc:
+        add("Telegram token", FAIL, "the bot token was rejected; store it again with castellan set-secret TELEGRAM_TOKEN" if exc.code in (401, 404) else f"check failed: {exc}")
+        return
+    finally:
+        await api.close()
+    add("Telegram token", OK, f"valid for @{me.get('username')}")
+    owner = cfg.get("access.telegram_id")
+    add("Telegram owner", OK if owner else WARN, f"{owner}, with full access" if owner else "nobody is paired, so nobody is answered; run castellan telegram-pair")
+    if hook.get("url"):
+        add("Telegram bot", FAIL, "another service receives this bot's messages through a webhook; use a bot of its own for Castellan")
+    elif me.get("can_join_groups"):
+        add("Telegram bot", WARN, "others can add it to groups, where it stays silent; turn that off in @BotFather with /setjoingroups")
+    else:
+        add("Telegram bot", OK, "cannot be added to groups")
 
 
 def run(cfg: Config, as_json: bool = False) -> int:

@@ -5,10 +5,10 @@ import { Files } from "./Files";
 
 const TITLES: Record<string, string> = {
   "agent/preferences.yaml": "Agent", "security/access-control.yaml": "Access", "security/policies.yaml": "Approvals and locks", "providers/providers.yaml": "Providers", "providers/routing.yaml": "Routing",
-  "discord/discord.yaml": "Discord", "discord/workspace.yaml": "Discord server layout", "discord/notifications.yaml": "Notifications and digest", "tools/tools.yaml": "Tools and browser", "tools/mcp.yaml": "Outside MCP servers", "memory/memory.yaml": "Memory and conversations",
+  "discord/discord.yaml": "Discord", "telegram/telegram.yaml": "Telegram", "discord/workspace.yaml": "Discord server layout", "discord/notifications.yaml": "Notifications and digest", "tools/tools.yaml": "Tools and browser", "tools/mcp.yaml": "Outside MCP servers", "memory/memory.yaml": "Memory and conversations",
   "tasks/tasks.yaml": "Tasks and queue", "tasks/scheduling.yaml": "Heartbeat and schedule", "system/system.yaml": "Dashboard and retention",
 };
-const SECRETS: [string, string, string?][] = [["DISCORD_TOKEN", "Discord bot token"], ["OPENROUTER_API_KEY", "OpenRouter key"], ["ANTHROPIC_API_KEY", "Anthropic API key", "Storing it changes nothing by itself. API billing also needs your confirmation under Models."], ["DASHBOARD_PASSWORD", "Dashboard password", "At least 10 characters. Signs out every other session."]];
+const SECRETS: [string, string, string?][] = [["DISCORD_TOKEN", "Discord bot token"], ["TELEGRAM_TOKEN", "Telegram bot token", "Then run castellan telegram-pair on the machine."], ["OPENROUTER_API_KEY", "OpenRouter key"], ["ANTHROPIC_API_KEY", "Anthropic API key", "Storing it changes nothing by itself. API billing also needs your confirmation under Models."], ["DASHBOARD_PASSWORD", "Dashboard password", "At least 10 characters. Signs out every other session."]];
 const words = (path: string) => { const w = path.split(".")[1].replaceAll("_", " ").replace(/\b(id|ids|usd|url|mb|dm)\b/g, (x) => x === "ids" ? "IDs" : x === "usd" ? "($)" : x.toUpperCase()).replace(/ s$/, " (seconds)").replace(/ MS$| ms$/, " (milliseconds)"); return w; };
 
 function Setting({ s, save }: { s: Row; save: (path: string, v: unknown) => Promise<boolean> }) {
