@@ -47,7 +47,11 @@ def register(bot, tree: app_commands.CommandTree, guild: discord.Object | None =
                 if isinstance(out, Path):
                     await i.followup.send(file=discord.File(out), ephemeral=i.guild is not None)
                     return
-                from .discord_bot import split
+                from .discord_bot import buttons_view, split
+
+                if isinstance(out, dict):
+                    await i.followup.send(out["text"], view=buttons_view(out["buttons"]), ephemeral=i.guild is not None)
+                    return
 
                 for part in split(str(out))[:5]:
                     await i.followup.send(part, ephemeral=i.guild is not None)
@@ -175,7 +179,7 @@ def register(bot, tree: app_commands.CommandTree, guild: discord.Object | None =
         return run.decisions(who, True, query)
 
     # Models
-    @command("model", "Show or switch the model", name="auto, claude/<model>, ollama/<model>, openrouter/<model>", scope="What it applies to; default is this conversation",
+    @command("model", "Show or switch the model", name="auto, claude/<model>, chatgpt/<model>, ollama/<model>, openrouter/<model>", scope="What it applies to; default is this conversation",
              hours="Only for this many hours")
     def model(who, conv, actor, name: str = "", scope: Literal["conversation", "project", "global"] = "conversation", hours: app_commands.Range[float, 0, 8760] = 0):
         return run.model(who, conv, name, actor, scope, hours)
@@ -197,9 +201,13 @@ def register(bot, tree: app_commands.CommandTree, guild: discord.Object | None =
         return run.agents(who, agent)
 
     # Owner
-    @command("provider-set", "Switch the global model", owner=True, name="auto, claude/<model>, ollama/<model>, openrouter/<model> or anthropic/<model>")
+    @command("provider-set", "Switch the global model", owner=True, name="auto, claude/<model>, chatgpt/<model>, ollama/<model>, openrouter/<model> or anthropic/<model>")
     def provider_set(who, conv, actor, name: str):
         return run.model(who, conv, name, actor, "global")
+
+    @command("login", "Sign in to Claude or ChatGPT again", owner=True, provider="Which plan; Claude if left out")
+    async def login(who, conv, actor, provider: Literal["claude", "chatgpt"] = "claude"):
+        return await bot.signin_start(provider, who, actor)
 
     @command("provider-enable-api", "Ask to enable Anthropic API billing; you confirm it separately", owner=True)
     def enable_api(who, conv, actor):

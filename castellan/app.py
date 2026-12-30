@@ -25,9 +25,11 @@ from .notify import Notifier
 from .orchestrator import Orchestrator
 from .overrides import Overrides
 from .providers import build
+from .providers.base import LABELS
 from .routing import Router
 from .scheduler import Scheduler
 from .selfdev import SelfDev
+from .signin import SignIn
 from .skills import Skills
 from .surface import Surface, SurfaceError
 from .tools import host, platform as platform_tools, workspace as workspace_tools
@@ -54,6 +56,7 @@ class App:
         self.projects = Projects(self)
         self.notifier = Notifier(self)
         self.approvals = Approvals(self)
+        self.signin = SignIn(self)
         self.surface: Surface = Surface()
         self.skills = Skills(cfg, db, self.registry, self.bus)
         self.browser = Browser(cfg, self.bus)
@@ -127,8 +130,8 @@ class App:
             return "auto"
         provider, _, model = ref.partition("/")
         if provider not in self.providers or provider == "local":
-            raise ValueError(f"unknown provider '{provider}'; use auto, claude, ollama/<model>, openrouter/<model> or anthropic/<model>")
-        return f"{provider}/{model or ('default' if provider in ('claude', 'anthropic') else 'auto')}"
+            raise ValueError(f"unknown provider '{provider}'; use auto, claude, chatgpt, ollama/<model>, openrouter/<model> or anthropic/<model>")
+        return f"{provider}/{model or ('default' if provider in ('claude', 'chatgpt', 'anthropic') else 'auto')}"
 
     def set_model(self, ref: str, actor: str, who: Principal = OWNER, scope: str = "global", seconds: float | None = None) -> str:
         """Scope is global, or conversation:<id>, project:<id> or task:<id>. Only the owner changes the global default."""
@@ -272,12 +275,13 @@ class App:
             self.conversations.message(conv, "assistant", f"[Task {task['id']} asks]\n{question}", "agent", task_id=task["id"])
         self.notifier.send(text, title=f"Question about: {task['title']}", event="needs_input", severity="high", task=task)
 
-    async def report_wait(self, task: dict, exc) -> None:
-        """A provider cannot be used for now: say what happens, and offer a paid alternative if policy has one."""
-        name = {"claude": "Claude subscription", "anthropic": "Anthropic API", "openrouter": "OpenRouter", "ollama": "Ollama"}.get(exc.provider, "Model provider")
+    async def report_wait(self, task: dict, exc, asked: bool = False) -> None:
+        """A provider cannot be used for now: say what happens, and offer a paid alternative if policy has one.
+        `asked` means that the owner was already asked to sign in again."""
+        name = {"claude": "Claude subscription", "chatgpt": "ChatGPT plan", "anthropic": "Anthropic API", "openrouter": "OpenRouter", "ollama": "Ollama"}.get(exc.provider, "Model provider")
         head = f"{name} usage limit reached." if exc.kind == "rate_limited" else f"{name} needs attention: {str(exc)[:300]}"
         text = (f"{head} I've saved this task's progress and placed it in the waiting queue. I'll automatically resume when "
-                f"{exc.provider.title() or 'it'} becomes available again.")
+                f"{LABELS.get(exc.provider, 'it')} becomes available again.")
         if exc.kind == "rate_limited" and task["creator"] == "owner":
             minutes = self.cfg.get("queue.retry_unknown_reset_s") // 60
             text += f"\nThe limit resets <t:{int(exc.reset_at)}:R>." if exc.reset_at else f"\nNo reset time was reported. I check again every {minutes} minutes."
@@ -290,7 +294,7 @@ class App:
             self.bus.publish("chat.done", task_id=task["id"], conversation_id=conv["id"], text=text, kind="notice", state="waiting")
         elif task["creator"] == "owner" and not self.cfg.get("queue.dm_summary"):
             self.notify(text, title=task["title"], event="provider", task=task)
-        if self.cfg.get("queue.dm_summary") and not self.db.setting(f"queue.limit.{exc.provider}"):
+        if not asked and self.cfg.get("queue.dm_summary") and not self.db.setting(f"queue.limit.{exc.provider}"):
             self.db.set_setting(f"queue.limit.{exc.provider}", time.time())
             self.notifier.send(f"{head} Work that depends on it is saved and waits. /queue shows what is affected.", title="Work is waiting", event="provider",
                                severity="high" if exc.kind != "rate_limited" else "normal")
@@ -302,7 +306,7 @@ class App:
                 break
 
     def report_resume(self, task: dict, provider: str) -> None:
-        text = f"{provider.title()} is available again. I've resumed this task from its last checkpoint."
+        text = f"{LABELS.get(provider, provider)} is available again. I've resumed this task from its last checkpoint."
         conv = self.conversations.get(task["conversation_id"]) if task["conversation_id"] else None
         if conv and task["kind"] != "chat":
             self.conversations.message(conv, "assistant", text, "agent", task_id=task["id"])
@@ -312,7 +316,7 @@ class App:
         if self.db.setting(f"queue.limit.{provider}"):
             self.db.set_setting(f"queue.limit.{provider}", None)
             if self.cfg.get("queue.dm_summary"):
-                self.notifier.send(f"{provider.title()} is available again. Waiting work continues.", title="Work resumed", event="provider")
+                self.notifier.send(f"{LABELS.get(provider, provider)} is available again. Waiting work continues.", title="Work resumed", event="provider")
 
     def notify(self, text: str, title: str = "", conversation_id: str | None = None, task: dict | None = None, event: str = "system",
                severity: str = "normal", buttons: list | None = None) -> None:
@@ -426,6 +430,7 @@ class App:
         log.event(logger, "stopping")
         self.stopping = True
         self.bus.publish("stopping")  # open dashboard pages hang up by themselves
+        await self.signin.stop()
         await self.orchestrator.stop()
         await self.scheduler.stop()
         self.conversations.flush()

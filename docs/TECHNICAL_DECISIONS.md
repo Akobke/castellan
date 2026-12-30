@@ -4,8 +4,10 @@
 |---|---|---|
 | One process, SQLite | A home server or small VPS needs no broker. Fewer parts can break. | One machine only |
 | Official Claude Code CLI, not the API | The only supported way to use a Claude plan. No key, no surprise bill. | Starting a run takes a second or two |
-| Castellan's own tools for every model | One place for permissions, logs, limits and injection rules | Claude Code's built-in tools are unused |
-| Members never use the owner's plan | Anthropic's terms | Members need Ollama or OpenRouter |
+| Official Codex CLI for ChatGPT, not the API | It uses the plan you have. An API key would be billed separately. | A second program to keep up to date |
+| Signing in through the bot starts the provider's program | Passwords and logins stay between you and the provider | Claude's one-time code passes through Discord |
+| Castellan's own tools for every model | One place for permissions, logs, limits and injection rules | The CLIs' built-in tools are unused |
+| Members never use the owner's plans | They belong to one person; Anthropic's terms | Members need Ollama or OpenRouter |
 | Members cannot run code | Without a separate sandbox it would be host access | "Coding" for members means writing files |
 | Tasks wait at a usage limit by default | Half a task by a weaker model is worse than a later whole one | Configurable per kind of work |
 | A second agent checks results | It finds unfinished work that the first one calls done | About one extra run per task; can be turned off |

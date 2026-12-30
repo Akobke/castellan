@@ -349,6 +349,7 @@ class Orchestrator:
 
     async def _provider_problem(self, task: dict, exc: ProviderError) -> None:
         chat, now = task["kind"] == "chat", time.time()
+        asked = self.app.signin.prompt(exc.provider, exc.kind)
         if exc.kind == "rate_limited" or (exc.kind in WAITING and not chat):
             # Not the task's fault, so it does not use up an attempt. Everything done so far is already stored.
             retry = self.cfg.get("queue.retry_unknown_reset_s")
@@ -357,7 +358,7 @@ class Orchestrator:
                      waiting_since=task["waiting_since"] if not first and task["waiting_since"] else now, error=str(exc)[:500],
                      checkpoint={**task["checkpoint"], "blocked": exc.provider or "the provider", "blocked_kind": exc.kind})
             if first:
-                await self.app.report_wait(task, exc)
+                await self.app.report_wait(task, exc, asked)
         elif chat or exc.kind == "capability":
             self._fail(task, str(exc))
         elif exc.kind in ("unavailable", "network"):
@@ -452,7 +453,7 @@ class Orchestrator:
         self._unblocked(task)
         ctx.switched = f"{choice.switched}; answered by {choice.model.ref}" if choice.switched else ""
         if role != "verifier":
-            self.set(task, model_used=choice.model.ref, session_id=result.session_id if choice.model.provider == "claude" else task["session_id"])
+            self.set(task, model_used=choice.model.ref, session_id=result.session_id if choice.provider.keeps_sessions else task["session_id"])
         self.event(task, "agent_run", role=role, model=choice.model.ref, reason=choice.reason, switched=choice.switched)
         return result, choice.model.ref, ctx
 
@@ -672,7 +673,7 @@ class Orchestrator:
         text = result.text.strip() or "(no reply)"
         self.set(task, state="completed", result=text, finished=time.time())
         message_id = self.app.reply(task, text, model=model, note=ctx.switched)
-        if model.startswith("claude/"):
+        if self.app.providers[model.partition("/")[0]].keeps_sessions:
             self.db.update("conversations", {"id": conv["id"]}, provider_session=result.session_id, session_model=model, session_synced=message_id)
 
     # Delegation

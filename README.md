@@ -1,6 +1,6 @@
 # Castellan
 
-A self-hosted agent that keeps your server: it answers on Discord, runs long tasks in the background, administers its host, browses, remembers, and works on projects over weeks. It uses your Claude plan through the official Claude Code CLI, local models through Ollama and, if you turn it on, OpenRouter.
+A self-hosted agent that keeps your server: it answers on Discord, runs long tasks in the background, administers its host, browses, remembers, and works on projects over weeks. It uses your Claude plan through the official Claude Code CLI first, then your ChatGPT plan through OpenAI's Codex CLI if you have one, local models through Ollama and, if you turn it on, OpenRouter.
 
 **Private by default.** The dashboard listens on 127.0.0.1, direct messages are for you alone, and no Anthropic API key is needed or used.
 
@@ -16,7 +16,7 @@ git clone https://github.com/Akobke/castellan.git
 cd castellan && ./install.sh
 ```
 
-The installer gets a private Python when the system's is too old, sets up the browser, offers to install and sign in to Claude Code, asks for a dashboard password and Discord, installs the service (systemd or launchd) and checks everything. Run it as the user the agent should be. For root tasks the agent uses `sudo`, so give that user passwordless `sudo` only if it should administer the whole machine.
+The installer gets a private Python when the system's is too old, sets up the browser, offers to install and sign in to Claude Code and Codex, asks for a dashboard password and Discord, installs the service (systemd or launchd) and checks everything. Run it as the user the agent should be. For root tasks the agent uses `sudo`, so give that user passwordless `sudo` only if it should administer the whole machine.
 
 | Command | What it does |
 |---|---|
@@ -28,7 +28,7 @@ The installer gets a private Python when the system's is too old, sets up the br
 
 ## Use
 
-- **Discord:** follow [docs/DISCORD.md](docs/DISCORD.md). Send the bot a direct message, or mention it in its server. `/help` lists the commands.
+- **Discord:** follow [docs/DISCORD.md](docs/DISCORD.md). Send the bot a direct message, or mention it in its server. `/help` lists the commands. If a sign-in expires, `/login` renews it from your phone.
 - **Dashboard:** http://127.0.0.1:8787. From another computer: `ssh -L 8787:127.0.0.1:8787 you@server`.
 - **Command line:** `castellan task "Check why the backups grew"`, `castellan tasks`.
 

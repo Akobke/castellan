@@ -43,6 +43,11 @@ class Choice:
     switched: str = ""  # why this is not the provider that was first in line
 
 
+def session_owner(session: str) -> str:
+    """Stored sessions are written as <provider>:<id>. Claude's carry no prefix."""
+    return session.partition(":")[0] if ":" in session else "claude"
+
+
 class Router:
     """Chooses models and runs requests with recording and policy-controlled fallback."""
 
@@ -55,7 +60,7 @@ class Router:
         cached = self._health.get(name)
         if not fresh and cached and time.time() - cached[0] < 30:
             return cached[1]
-        if name in ("claude", "ollama") and not self.cfg.get(f"{name}.enabled"):
+        if name in ("claude", "chatgpt", "ollama") and not self.cfg.get(f"{name}.enabled"):
             health = Health(False, "disabled in settings", "disabled")
         else:
             try:
@@ -64,6 +69,9 @@ class Router:
                 health = Health(False, f"{type(exc).__name__}: {exc}", "unavailable")
         self._health[name] = (time.time(), health)
         return health
+
+    def forget(self, name: str) -> None:
+        self._health.pop(name, None)
 
     async def health_all(self, fresh: bool = False) -> dict[str, Health]:
         names = list(self.providers)
@@ -125,7 +133,7 @@ class Router:
         first = ""
         for ref, why, explicit in self.candidates(category, prefer, chain):
             provider_name, _, model_id = ref.partition("/")
-            model_id = model_id or ("default" if provider_name in ("claude", "anthropic") else "auto")
+            model_id = model_id or ("default" if provider_name in ("claude", "chatgpt", "anthropic") else "auto")
             provider = self.providers.get(provider_name)
             if not provider:
                 considered.append({"model": ref, "rejected": "unknown provider"})
@@ -263,7 +271,7 @@ class Router:
             if req.tools:
                 req.tools.ctx.model = f"{choice.model.ref}, because {choice.reason}"
             # Only the owner's own Claude sessions are resumed; everyone else gets the history they may see.
-            req.session_id = session if choice.model.provider == "claude" else None
+            req.session_id = session if choice.provider.keeps_sessions and session and session_owner(session) == choice.model.provider else None
             return await choice.provider.run_agent(req)
 
         return await self._attempt(category, needs, prefer, call, wait, who, chain)

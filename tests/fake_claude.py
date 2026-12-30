@@ -30,6 +30,18 @@ if argv[:2] == ["auth", "status"]:
     print(json.dumps(scenario.get("auth", {"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "pro"})))
     sys.exit()
 
+if argv[:2] == ["auth", "login"]:
+    (here / "login_env.json").write_text(json.dumps(dict(os.environ)))
+    print("Opening browser to sign in…\nIf the browser didn't open, visit: https://claude.com/cai/oauth/authorize?code=true&state=abc", flush=True)
+    sys.stdout.write("Paste code here if prompted > ")
+    sys.stdout.flush()
+    if sys.stdin.readline().strip() != "right-code-right-code#state-state-state-1":
+        print("Login failed: That code wasn't accepted. Sign in again to get a new code.")
+        sys.exit(1)
+    (here / "scenario.json").write_text("{}")
+    print("Login successful")
+    sys.exit()
+
 prompt = sys.stdin.read()
 (here / "last_run.json").write_text(json.dumps({"argv": argv, "env": dict(os.environ), "prompt": prompt, "system": Path(flag("--system-prompt-file")).read_text()}))
 if scenario.get("crash"):

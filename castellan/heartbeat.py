@@ -46,7 +46,12 @@ class Heartbeat:
             if state.kind in ("disabled", "rate_limited") or name == "local":  # limits are reported by the queue
                 continue
             before = self._provider_ok.get(name)
-            if before is True and not state.ok:
+            if state.ok and name in ("claude", "chatgpt"):
+                self.db.set_setting(f"signin.known.{name}", True)
+                self.db.set_setting(f"signin.asked.{name}", None)
+            if not state.ok and self.app.signin.prompt(name, state.kind):
+                pass  # the owner was asked to sign in
+            elif before is True and not state.ok:
                 self.app.notify(f"{name} became unavailable: {state.detail}", title="Provider", event="provider")
             elif before is False and state.ok:
                 self.app.notify(f"{name} is available again.", title="Provider", event="provider")

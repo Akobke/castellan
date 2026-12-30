@@ -12,6 +12,8 @@
 | Discord: records, threads, channels, projects, status messages, live pages, approvals, commands, reconnect, outbox, `/setup` twice | Automated tests with a **simulated** Discord |
 | Configuration: validation, hot reload, versions, last working version, precedence, agents from files, export and import | Automated tests |
 | Claude Pro through the Claude Code CLI: chat with a shell tool, image understanding, delegation with independent check | Live run on macOS on 30 December 2026. All runs were counted to the subscription. |
+| ChatGPT through the Codex CLI | The real Codex 0.180.0 against a **pretend** OpenAI server: tool use, resumed chat, web search, a blocked attempt to write files. Limits, credits and errors: automated tests with a stand-in |
+| Signing in from Discord and the dashboard | Both real programs were started, gave their link or code, and Claude's refused a wrong code. The rest: automated tests with stand-ins |
 | Dashboard | Every page looked at in a browser on desktop width, partly with example data, and measured for overflow at phone width; file editor tried with a wrong and a right change |
 | Installer on macOS | Real run in a separate home folder, without the launchd service |
 | Update, undoing a broken update, uninstall | Automated tests with a real Git repository in a temporary folder |
@@ -23,6 +25,7 @@
 | **Linux**: tests, installer, systemd service, restart after a crash | The GitHub Actions run that does this on Ubuntu 22.04 and 24.04 was still waiting for a machine | See the Actions page of the repository; fix what it reports before relying on a Linux server |
 | The web browser tool with a real Chromium | Not installed on the development machine; the same GitHub run covers it | As above |
 | A real Discord server | No bot token was available | [docs/DISCORD.md](docs/DISCORD.md), then `castellan doctor` |
+| ChatGPT with a real account, and a completed sign-in through the bot for either plan | Only the owner can sign in | `/login provider: chatgpt`, then `/model chatgpt` and a question |
 | A real usage limit of the Claude plan | It cannot be triggered on purpose | It will show in the first busy week |
 | OpenRouter and image generation with a real key | No key | Store a key and enable it |
 | Anthropic API billing with a real key | No key, and it costs money | Only if you want it |
@@ -32,10 +35,11 @@
 
 ## Known limits
 
-- Members of the server cannot use your Claude plan (Anthropic's terms) and cannot run code. They need Ollama or OpenRouter.
+- Members of the server cannot use your Claude or ChatGPT plan and cannot run code. They need Ollama or OpenRouter.
 - An agent with a shell can also change Castellan's own files. Every command is logged; there is no blocklist, as requested.
 - Marking outside content as data lowers the risk of prompt injection but does not remove it. The rule against changing settings after reading outside content holds for that run only.
-- `web_search` for models other than Claude reads DuckDuckGo's result page and can break when that changes.
+- Bought ChatGPT credits are protected by a check every two minutes, not by a hard stop at OpenAI.
+- `web_search` for models other than Claude and ChatGPT reads DuckDuckGo's result page and can break when that changes.
 - Skills are written by the agent or by you, or installed from a source you name. Skills from outside stay switched off until you enable them.
 - Scheduled and heartbeat tasks run in one pass, without the independent check.
 - The macOS service runs while you are logged in.

@@ -67,17 +67,17 @@ async def checks(cfg: Config) -> list[tuple[str, str, str]]:
         text = subprocess.run([binary, "--version"], capture_output=True, text=True, env=claude.env()).stdout
         found = tuple(map(int, m.groups())) if (m := re.search(r"(\d+)\.(\d+)\.(\d+)", text)) else (0,)
         add("Claude Code CLI", OK if found >= MIN_CLAUDE else FAIL, f"{text.strip()}{'' if found >= MIN_CLAUDE else '; run claude update'}")
-    present = sorted(k for k in os.environ if k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"))
-    add("API billing guard", OK, f"{', '.join(present)} set in this shell; Castellan removes it before calling Claude" if present else "no API credentials in the environment")
+    present = sorted(k for k in os.environ if k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "OPENAI_API_KEY", "CODEX_API_KEY"))
+    add("API billing guard", OK, f"{', '.join(present)} set in this shell; Castellan removes it before calling Claude or Codex" if present else "no API credentials in the environment")
     ready = False
     for name, provider in providers.items():
-        if name in ("claude", "ollama") and not cfg.get(f"{name}.enabled"):
+        if name in ("claude", "chatgpt", "ollama") and not cfg.get(f"{name}.enabled"):
             add(f"Provider {name}", WARN, "disabled")
             continue
         health = await provider.health()
-        ready = ready or (health.ok and name in ("claude", "ollama", "openrouter"))
+        ready = ready or (health.ok and name in ("claude", "chatgpt", "ollama", "openrouter"))
         add(f"Provider {name}", OK if health.ok else FAIL if name == "claude" else WARN, health.detail)
-    add("Usable model", OK if ready else FAIL, "yes" if ready else "no provider can answer; sign in to Claude or start Ollama")
+    add("Usable model", OK if ready else FAIL, "yes" if ready else "no provider can answer; sign in to Claude or ChatGPT, or start Ollama")
     for provider in providers.values():
         await provider.close()
 

@@ -9,6 +9,7 @@ import psutil
 
 from . import __version__
 from .access import OWNER, Principal
+from .providers.base import LABELS
 from .config import ConfigError
 from .conversations import bullets, when
 from .tools import workspace
@@ -226,14 +227,17 @@ class Commands:
         for r in rows:
             cost = f" · ${r['c'] or 0:.2f}" if r["billing"] == "metered" else " · included in your plan" if r["billing"] == "subscription" else ""
             out.append(f"{r['provider']}: {r['n']} runs · {r['i'] or 0:,} tokens in, {r['o'] or 0:,} out{cost}")
-        limits = getattr(self.app.providers.get("claude"), "limits", {})
-        if limits:
-            used = limits.get("utilization")
-            share = f"{used if used > 1.5 else used * 100:.0f}% used" if used else limits.get("status", "no share reported")
-            reset = f", resets <t:{int(limits['resetsAt'])}:R>" if limits.get("resetsAt") else ""
-            out.append(f"Claude plan, {str(limits.get('rateLimitType', 'limit')).replace('_', ' ')}: {share}{reset} (reported {ago(limits['seen'])})")
-        else:
-            out.append("Claude plan: the CLI has not reported limits since the last start.")
+        for name in ("claude", "chatgpt"):
+            provider = self.app.providers.get(name)
+            if not provider or not self.cfg.get(f"{name}.enabled"):
+                continue
+            reported = provider.plan_usage()
+            for w in reported:
+                share = "no share reported" if w["percent"] is None else f"{w['percent']:.0f}% used"
+                reset = f", resets <t:{int(w['resets_at'])}:R>" if w["resets_at"] else ""
+                out.append(f"{LABELS[name]} plan, {w['window'] or 'limit'}: {share}{reset} (reported {ago(w['seen'])})")
+            if not reported:
+                out.append(f"{LABELS[name]} plan: no limits reported since the last start.")
         for name in ("openrouter", "anthropic"):
             provider = self.app.providers.get(name)
             if hasattr(provider, "spent"):

@@ -15,7 +15,7 @@ One Python process (asyncio) with a SQLite database. No broker, no container, no
    Router (policies, health,   Tools (host, web, browser, memory, files,
    limits, budgets) routing.py workspace, schedule ...)  tools/
           |
-   Providers: Claude Code CLI, Ollama, OpenRouter, Anthropic API (off), local embeddings
+   Providers: Claude Code CLI, Codex CLI, Ollama, OpenRouter, Anthropic API (off), local embeddings
 ```
 
 | Module | Task |
@@ -26,6 +26,7 @@ One Python process (asyncio) with a SQLite database. No broker, no container, no
 | `orchestrator.py` | Queue, dependencies, checkpoints, limits, delegation, verification, recovery |
 | `agents.py` | Prompts from the Markdown files, agent definitions |
 | `routing.py`, `providers/` | Choice of model with an explanation; one adapter per provider with typed errors |
+| `signin.py` | Signing in to a plan again through the provider's own program |
 | `memory.py` | Long-term memory: scopes, hybrid search, merging, decay |
 | `conversations.py` | Records, event history, summaries, search, decisions, bookmarks, projects |
 | `surface.py`, `discord_workspace.py`, `discord_bot.py`, `discord_commands.py` | The interface that places are created through, and its Discord implementation |

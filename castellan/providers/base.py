@@ -104,8 +104,12 @@ class ChatTurn:
     cost_usd: float | None = None
 
 
+LABELS = {"claude": "Claude", "chatgpt": "ChatGPT", "anthropic": "Anthropic API", "openrouter": "OpenRouter", "ollama": "Ollama"}
+
+
 class Provider:
     name = ""
+    keeps_sessions = False  # can continue one of its earlier runs
     billing = "local"  # local | subscription | metered
 
     async def health(self) -> Health:
@@ -122,6 +126,10 @@ class Provider:
 
     async def embed(self, model: str, texts: list[str]) -> list[list[float]]:
         raise ProviderError("capability", f"{self.name} cannot create embeddings")
+
+    def plan_usage(self) -> list[dict]:
+        """What a plan reported about its limits: {window, percent, resets_at, seen}. Never estimated."""
+        return []
 
     async def close(self) -> None:
         return None

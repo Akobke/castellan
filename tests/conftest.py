@@ -21,6 +21,7 @@ class FakeProvider(Provider):
         self.name, self.handler, self.billing = name, handler, billing
         self._models = [ModelInfo(name, m, set(caps), paid=paid) for m in models]
         self.state = Health(True, "fake")
+        self.keeps_sessions = name in ("claude", "chatgpt")
         self.calls = []
 
     async def health(self):
@@ -107,17 +108,47 @@ async def wait_state(app, task_id, *states, timeout=10):
     return task
 
 
+def fake_program(folder, name):
+    """Install the stand-in for a provider's program and return its path."""
+    folder.mkdir(exist_ok=True)
+    script = folder / name
+    shutil.copy(Path(__file__).parent / f"fake_{'claude' if name == 'claude' else 'codex'}.py", folder / "fake.py")
+    script.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{folder / "fake.py"}" "$@"\n')  # a shebang cannot hold spaces
+    script.chmod(script.stat().st_mode | stat.S_IXUSR)
+    return script
+
+
+@pytest.fixture
+def fake_codex(tmp_path, home):
+    from castellan.providers.chatgpt import ChatGPTProvider
+
+    folder = tmp_path / "codexbin"
+    cfg = Config(home, {"chatgpt": {"command": str(fake_program(folder, "codex"))}})
+    cfg.ensure_dirs()
+
+    class Cli:
+        provider = ChatGPTProvider(cfg)
+
+        @staticmethod
+        def scenario(**values):
+            (folder / "scenario.json").write_text(json.dumps(values))
+            Cli.provider.forget()
+
+        @staticmethod
+        def last():
+            return json.loads((folder / "last_run.json").read_text())
+
+    Cli.cfg, Cli.folder = cfg, folder
+    return Cli
+
+
 @pytest.fixture
 def fake_cli(tmp_path, home):
     """A ClaudeProvider wired to the fake CLI, plus a function that sets its scenario."""
     from castellan.providers.claude import ClaudeProvider
 
     folder = tmp_path / "bin"
-    folder.mkdir()
-    script = folder / "claude"
-    shutil.copy(Path(__file__).parent / "fake_claude.py", folder / "fake.py")
-    script.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{folder / "fake.py"}" "$@"\n')  # a shebang cannot hold spaces
-    script.chmod(script.stat().st_mode | stat.S_IXUSR)
+    script = fake_program(folder, "claude")
     cfg = Config(home, {"claude": {"command": str(script)}})
     cfg.ensure_dirs()
 

@@ -395,7 +395,7 @@ def register(reg: Registry) -> None:
 
     @reg.tool("switch_model", "conversations", "Change the model for this conversation, a task, a project, or (owner only) everything. A choice for one scope never changes the others. "
               "Use `hours` for a temporary switch.",
-              params(["model"], model="auto, claude/<model>, ollama/<model>, openrouter/<model> or anthropic/<model>",
+              params(["model"], model="auto, claude/<model>, chatgpt/<model>, ollama/<model>, openrouter/<model> or anthropic/<model>",
                      scope={"type": "string", "enum": ["conversation", "task", "project", "global"]}, target="Task or project ID", hours={"type": "number", "minimum": 0.1, "maximum": 8760}))
     async def switch_model(ctx, model, scope="conversation", target="", hours=0):
         app = ctx.app

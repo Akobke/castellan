@@ -18,25 +18,16 @@ import contextlib
 import json
 import os
 import re
-import shutil
-import signal
 import tempfile
 import time
 from pathlib import Path
 
 from .. import log
-from .base import (STREAMING, STRUCTURED, TEXT, TOOLS, VISION, AgentRequest, AgentResult, Health, ModelInfo, Provider,
-                   ProviderError)
+from .base import STREAMING, STRUCTURED, TEXT, TOOLS, VISION, AgentRequest, AgentResult, Health, ModelInfo, ProviderError
+from .cli import CliProvider
 
 logger = log.get("claude")
 
-ENV_ALLOW = {
-    "HOME", "PATH", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR", "XDG_RUNTIME_DIR",
-    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "SSL_CERT_FILE",
-    "NODE_EXTRA_CA_CERTS",
-    # Official subscription settings for Claude Code. Neither can cause API billing.
-    "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN",
-}
 NATIVE_WEB = ("WebSearch", "WebFetch")
 _KINDS = {
     "authentication_failed": "auth", "oauth_org_not_allowed": "auth", "account_on_hold": "auth",
@@ -66,32 +57,41 @@ def classify_error(category: str | None, text: str) -> str:
     return "failed"
 
 
-class ClaudeProvider(Provider):
+class ClaudeProvider(CliProvider):
     name = "claude"
-    billing = "subscription"
+    default_command = "claude"
+    keeps_sessions = True
+    login_args = ("auth", "login", "--claudeai")
+    login_hosts = ("claude.com", "claude.ai")
 
     def __init__(self, cfg):
-        self.cfg = cfg
+        super().__init__(cfg)
         self.limits: dict = {}
         self._auth: tuple[float, Health] | None = None
         self._blocked: tuple[Health, float] | None = None  # (state, ask again after)
         self._lock = asyncio.Lock()
 
-    # Environment and authentication
-    def binary(self) -> str | None:
-        command = self.cfg.get("claude.command")
-        found = shutil.which(command)
-        if found:
-            return found
-        local = Path.home() / ".local/bin/claude"  # the native installer's location
-        return str(local) if command == "claude" and local.exists() else None
+    @property
+    def settings(self) -> str:
+        return "claude"  # shared with the API billing provider
 
+    def forget(self) -> None:
+        self._auth = self._blocked = None
+
+    def plan_usage(self) -> list[dict]:
+        if not self.limits:
+            return []
+        used = self.limits.get("utilization")
+        return [{"window": str(self.limits.get("rateLimitType") or "").replace("_", " "), "percent": None if used is None else used if used > 1.5 else used * 100,
+                 "resets_at": self.limits.get("resetsAt"), "seen": self.limits.get("seen")}]
+
+    # Environment and authentication
     def env(self) -> dict[str, str]:
-        env = {k: v for k, v in os.environ.items() if k in ENV_ALLOW}
+        # Official subscription settings for Claude Code. Neither can cause API billing.
+        env = super().env() | {k: v for k, v in os.environ.items() if k in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN")}
         empty = self.cfg.home / "run" / "no-anthropic-profile"
         empty.mkdir(parents=True, exist_ok=True)
         env.update({
-            "TERM": "dumb",
             "ANTHROPIC_CONFIG_DIR": str(empty),
             "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
             "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
@@ -132,7 +132,7 @@ class ClaudeProvider(Provider):
             return Health(False, f"Refusing to run through provider {status.get('apiProvider')}", "billing")
         token_login = bool(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")) and "oauth" in method.lower()
         if not status.get("loggedIn"):
-            return Health(False, "Claude login is missing or expired. Run `claude auth login` as the service user.", "auth")
+            return Health(False, "Claude login is missing or expired. Use /login in Discord or the Models page.", "auth")
         if method != "claude.ai" and not token_login:
             return Health(False, f"Unrecognized Claude login type '{method}'; refusing so nothing is billed by surprise.", "billing")
         return Health(True, f"signed in with claude.ai ({status.get('subscriptionType') or 'subscription'})")
@@ -189,15 +189,6 @@ class ClaudeProvider(Provider):
             cmd += ["--resume", req.session_id]
         return cmd
 
-    @staticmethod
-    def _prompt(req: AgentRequest) -> str:
-        if req.session_id and req.prompt_if_resumed:
-            return req.prompt_if_resumed
-        if len(req.messages) == 1:
-            return req.messages[0]["content"]
-        history = "\n\n".join(f"[{m['role']}]\n{m['content']}" for m in req.messages[:-1])
-        return f"<conversation_so_far>\n{history}\n</conversation_so_far>\n\n{req.messages[-1]['content']}"
-
     def _stdin(self, req: AgentRequest) -> bytes:
         text, images = self._prompt(req), req.messages[-1].get("images")
         if not images:
@@ -251,16 +242,6 @@ class ClaudeProvider(Provider):
         finally:
             await self._stop(proc)
             stderr.cancel()
-
-    @staticmethod
-    async def _stop(proc: asyncio.subprocess.Process) -> None:
-        for sig, wait in ((signal.SIGTERM, 8), (signal.SIGKILL, 5)):
-            if proc.returncode is not None:
-                return
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(proc.pid, sig)
-            with contextlib.suppress(asyncio.TimeoutError):
-                await asyncio.wait_for(proc.wait(), wait)
 
     async def _read(self, proc, req: AgentRequest) -> AgentResult | None:
         error_category: str | None = None

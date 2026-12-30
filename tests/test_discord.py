@@ -457,7 +457,7 @@ async def test_slash_commands_are_registered_and_gated(world):
         assert await tree.interaction_check(i)
         await tree.get_command(name, guild=home).callback(i, **options)
         return i.replies[0]
-    for name in ("logs", "config", "usage", "providers", "provider-enable-api", "restart", "system", "setup"):
+    for name in ("logs", "config", "usage", "providers", "provider-enable-api", "restart", "system", "setup", "login"):
         assert "Only the owner" in await call(name, ANN), name
     assert "⚠️" in await call("model", ANN, name="ollama/m", scope="global")
     assert w.app.cfg.get("routing.default") == "auto"

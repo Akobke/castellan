@@ -50,6 +50,7 @@ find_python() {
   done
   return 1
 }
+find_codex() { command -v codex 2>/dev/null || { [ -x "$HOME/.local/bin/codex" ] && echo "$HOME/.local/bin/codex"; }; }
 find_claude() { command -v claude 2>/dev/null || { [ -x "$HOME/.local/bin/claude" ] && echo "$HOME/.local/bin/claude"; }; }
 has_systemd() { [ "$os" = Linux ] && [ -d /run/systemd/system ]; }
 
@@ -109,6 +110,7 @@ check() {
   for tool in git curl; do if have "$tool"; then note "ok       $tool"; else note "missing  $tool"; bad=1; fi; done
   if where="$(find_python)"; then note "ok       $("$where" --version) ($where)"; else note "missing  Python 3.11 or newer (install.sh gets it for you)"; bad=1; fi
   if where="$(find_claude)"; then note "ok       Claude Code CLI ($where)"; else note "missing  Claude Code CLI (install.sh offers to install it)"; bad=1; fi
+  if where="$(find_codex)"; then note "ok       Codex CLI ($where)"; else note "optional Codex CLI, for a ChatGPT plan (install.sh offers to install it)"; fi
   if [ "$os" = Linux ] && ! has_systemd; then note "note     systemd is not running; the agent would not start by itself"; fi
   if [ ! -x "$python" ]; then note "Castellan is not installed yet. Run ./install.sh"; return 1; fi
   say "Castellan"
@@ -164,6 +166,21 @@ setup_claude() {
   else note "Run this later: claude auth login"; fi
 }
 
+setup_chatgpt() {
+  local bin
+  if ! bin="$(find_codex)"; then
+    note "Optional: OpenAI's Codex CLI lets the agent use your ChatGPT plan as well."
+    if ask "Install it with OpenAI's installer (https://chatgpt.com/codex/install.sh)?" n; then
+      curl -fsSL https://chatgpt.com/codex/install.sh | sh || note "That did not work. See https://github.com/openai/codex"
+    fi
+    bin="$(find_codex)" || { note "Continuing without ChatGPT."; return 0; }
+  fi
+  if "$bin" login status >/dev/null 2>&1; then note "Codex is signed in."; return 0; fi
+  if interactive && ask "Sign in to ChatGPT now? It shows a link and a code for any browser." y; then
+    "$bin" login --device-auth || note "Not signed in. Use /login in Discord later, or run: codex login --device-auth"
+  else note "Sign in later with /login in Discord, or run: codex login --device-auth"; fi
+}
+
 setup_discord() {
   local id
   if [ "$(castellan config get access.owner_id 2>/dev/null)" != 0 ]; then note "Already configured."; return 0; fi
@@ -192,7 +209,7 @@ install() {
   mkdir -p "$(dirname "$command_link")"
   if [ ! -e "$command_link" ] || [ -L "$command_link" ]; then ln -sf "$root/scripts/castellan.sh" "$command_link"; fi
   case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) note "Add ~/.local/bin to your PATH to use the castellan command." ;; esac
-  if [ -n "$claude" ]; then say "5. Claude"; setup_claude; fi
+  if [ -n "$claude" ]; then say "5. Claude and ChatGPT"; setup_claude; setup_chatgpt; fi
   say "6. Dashboard password"
   if grep -q '^DASHBOARD_PASSWORD_HASH=' "$data/secrets/castellan.env" 2>/dev/null; then note "Already set."
   elif interactive; then until castellan set-password; do :; done

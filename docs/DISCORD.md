@@ -51,11 +51,11 @@ People are recognised by their Discord user ID, never by name. The rules are enf
 | Ask, start and control own tasks, web research, own memory | yes | yes, with limits | no |
 | See other people's private conversations, or yours | all, in the dashboard | no | no |
 | Host, files, browser, skills, schedules, settings, channels, approvals | yes | no | no |
-| Your Claude plan | yes | **no** | no |
+| Your Claude and ChatGPT plans, `/login` | yes | **no** | no |
 
 Two consequences to know about:
 
-- **Members do not use your Claude plan.** Anthropic's terms limit a plan's sign-in to the subscriber's own use. Members are served by Ollama or OpenRouter (or the Anthropic API, if you turn it on and add it to `access.member_providers`). If none is available they are told so.
+- **Members do not use your Claude or ChatGPT plan.** A plan belongs to one person, and Anthropic's terms say so explicitly. Members are served by Ollama or OpenRouter (or the Anthropic API, if you turn it on and add it to `access.member_providers`). If none is available they are told so.
 - **Members cannot run code.** They can have files written, in a folder of their own. Running code would mean access to your host.
 
 Set `access.members_enabled: false` to use the server alone.
@@ -92,6 +92,7 @@ Plain language works for all of it:
 | `/export` | `[project]` `[format]` | Export this conversation or a project | everyone, own things only |
 | `/heartbeat` | `[run_now]` | Show the last heartbeat or run one | owner |
 | `/help` |  | What I can do | everyone, own things only |
+| `/login` | `[provider]` | Sign in to Claude or ChatGPT again | owner |
 | `/logs` | `[count]` `[errors_only]` | Recent log lines | owner |
 | `/memory` | `[query]` | Search what I remember for you | everyone, own things only |
 | `/model` | `[name]` `[scope]` `[hours]` | Show or switch the model | everyone, own things only |
@@ -158,6 +159,10 @@ digest:
 ```
 
 Messages that cannot be delivered wait in the database and are sent after a reconnect or restart.
+
+## When a sign-in expires
+
+The bot sends you a direct message with a **Sign in** button. Or use `/login`, with `provider: chatgpt` for ChatGPT. Open the link, sign in, and paste Claude's code into the form (**Enter code**); for ChatGPT, enter the code the bot shows on OpenAI's page. Waiting work then continues. Details: [PROVIDER_INTEGRATION.md](PROVIDER_INTEGRATION.md#signing-in-again).
 
 ## When Claude's limit is reached
 

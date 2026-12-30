@@ -18,6 +18,7 @@ from . import discord_commands, log
 from .access import Denied, Principal
 from .commands import ICONS, Commands
 from .discord_workspace import DiscordWorkspace
+from .signin import CODE
 
 logger = log.get("discord")
 LIMIT = 1900
@@ -65,6 +66,43 @@ class ApprovalButton(discord.ui.DynamicItem[discord.ui.Button], template=r"appro
 
     async def callback(self, interaction: discord.Interaction) -> None:
         await interaction.client.castellan.decide(interaction, self.ident, self.answer == "yes")
+
+
+class SignInButton(discord.ui.DynamicItem[discord.ui.Button], template=r"signin:(?P<provider>claude|chatgpt):(?P<step>start|code)"):
+    def __init__(self, provider: str, step: str, label: str = "Sign in", style=discord.ButtonStyle.primary):
+        super().__init__(discord.ui.Button(label=label, style=style, custom_id=f"signin:{provider}:{step}"))
+        self.provider, self.step = provider, step
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(match["provider"], match["step"])
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        await interaction.client.castellan.signin_button(interaction, self.provider, self.step)
+
+
+class CodeForm(discord.ui.Modal, title="Finish signing in"):
+    """A form instead of a message, so the code never appears in the chat."""
+
+    code = discord.ui.TextInput(label="Code from the sign-in page", placeholder="Paste the whole code", max_length=2000)
+
+    def __init__(self, bot, provider: str):
+        super().__init__(timeout=900)
+        self.bot, self.provider = bot, provider
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        await self.bot.signin_code(interaction, self.provider, str(self.code))
+
+
+def buttons_view(buttons: list[dict]) -> discord.ui.View:
+    view = discord.ui.View(timeout=None)
+    for b in buttons:
+        if b.get("url"):
+            view.add_item(discord.ui.Button(label=b["label"], url=b["url"]))
+            continue
+        kind, ident, answer = b["id"].split(":")
+        view.add_item((SignInButton if kind == "signin" else ApprovalButton)(ident, answer, b["label"], getattr(discord.ButtonStyle, b["style"])))
+    return view
 
 
 class DiscordBot(DiscordWorkspace):
@@ -128,7 +166,7 @@ class DiscordBot(DiscordWorkspace):
         intents = discord.Intents(guilds=True, guild_messages=True, dm_messages=True, message_content=True)
         client = discord.Client(intents=intents, allowed_mentions=discord.AllowedMentions.none())
         client.castellan = self
-        client.add_dynamic_items(ApprovalButton)
+        client.add_dynamic_items(ApprovalButton, SignInButton)
         tree = app_commands.CommandTree(client)
 
         @client.event
@@ -235,6 +273,10 @@ class DiscordBot(DiscordWorkspace):
             return
         if self.db.one("SELECT 1 FROM messages WHERE external_id=?", (str(message.id),)):
             return  # seen before a reconnect
+        if who.owner and self.app.signin.waiting("claude") and CODE.fullmatch(text):
+            # The sign-in code, pasted as a message. It goes to the waiting program and is not kept as part of the conversation.
+            await message.reply(await self.app.signin.submit("claude", text, who), mention_author=False)
+            return
         try:
             self.app.access.check_quota(who)
         except Denied as exc:
@@ -283,6 +325,53 @@ class DiscordBot(DiscordWorkspace):
         embed = interaction.message.embeds[0] if interaction.message.embeds else discord.Embed()
         embed.add_field(name="Outcome", value=text[:1000], inline=False)
         await interaction.edit_original_response(embed=embed, view=None)
+
+    # Signing in to a provider
+    async def signin_start(self, provider: str, who: Principal, actor: str) -> dict:
+        """What to show for a new sign-in: {text, buttons}."""
+        flow = await self.app.signin.start(provider, who, actor)
+        link = [{"label": f"Open {flow['label']}'s page", "url": flow["url"]}] if len(flow["url"]) <= 512 else []  # Discord's limit for buttons
+        where = "" if link else f"\n[Open {flow['label']}'s page](<{flow['url']}>)"
+        until = f"\n-# Open until <t:{int(flow['expires'])}:t>. Only continue if you started this yourself."
+        if flow["needs_code"]:
+            return {"text": f"**Sign in to {flow['label']}**\n1. Open the page and sign in with the account that has your plan.\n2. Copy the code it shows.\n"
+                            f"3. Press **Enter code** and paste it.{where}{until}",
+                    "buttons": [*link, {"label": "Enter code", "id": f"signin:{provider}:code", "style": "primary"}]}
+        return {"text": f"**Sign in to {flow['label']}**\n1. Open the page and sign in with the account that has your plan.\n2. Enter this code there:\n```\n{flow['user_code']}\n```"
+                        f"I will tell you when it worked. If the page refuses the code, turn on device code sign-in in ChatGPT under Settings > Security.{where}{until}",
+                "buttons": link}
+
+    async def signin_button(self, interaction: discord.Interaction, provider: str, step: str) -> None:
+        who = self.app.access.discord(interaction.user.id, interaction.guild_id, interaction.user.display_name)
+        if who is None or not who.owner:
+            self.refuse(interaction.user.id, "sign-in button")
+            await interaction.response.send_message("Only the owner can sign in.", ephemeral=True)
+            return
+        if step == "code":
+            if self.app.signin.waiting(provider):
+                await interaction.response.send_modal(CodeForm(self, provider))
+            else:
+                await interaction.response.send_message("This sign-in is no longer open. Start a new one with `/login`.", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            shown = await self.signin_start(provider, who, f"discord:{interaction.user.id}")
+        except ValueError as exc:
+            shown = {"text": f"⚠️ {exc}", "buttons": []}
+        await interaction.followup.send(shown["text"], view=buttons_view(shown["buttons"]), ephemeral=True)
+
+    async def signin_code(self, interaction: discord.Interaction, provider: str, code: str) -> None:
+        who = self.app.access.discord(interaction.user.id, interaction.guild_id, interaction.user.display_name)
+        if who is None or not who.owner:
+            self.refuse(interaction.user.id, "sign-in form")
+            await interaction.response.send_message("Only the owner can sign in.", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            text = await self.app.signin.submit(provider, code, who)
+        except ValueError as exc:
+            text = f"⚠️ {exc}"
+        await interaction.followup.send(text, ephemeral=True)
 
     # Streaming: one message per reply, edited at a steady pace
     async def _stream_loop(self) -> None:
@@ -496,10 +585,7 @@ class DiscordBot(DiscordWorkspace):
             embed.set_footer(text=" · ".join(p for p in (payload["task_id"], payload["state"]) if p))
         extra = {}
         if payload.get("buttons"):
-            extra["view"] = discord.ui.View(timeout=None)
-            for b in payload["buttons"]:
-                _, ident, answer = b["id"].split(":")
-                extra["view"].add_item(ApprovalButton(ident, answer, b["label"], getattr(discord.ButtonStyle, b["style"])))
+            extra["view"] = buttons_view(payload["buttons"])
         await channel.send(embed=embed, **extra)
         if len(text) > 3900:
             for part in split(text[3900:]):

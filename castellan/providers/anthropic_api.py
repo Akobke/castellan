@@ -18,6 +18,8 @@ SETTING = "anthropic_api.authorization"
 class AnthropicApiProvider(ClaudeProvider):
     name = "anthropic"
     billing = "metered"
+    keeps_sessions = False
+    login_args = ()  # it has a key, not a sign-in
 
     def __init__(self, cfg, db):
         super().__init__(cfg)
@@ -37,6 +39,9 @@ class AnthropicApiProvider(ClaudeProvider):
     def revoke(self, actor: str) -> None:
         self.db.set_setting(SETTING, None)
         self.db.audit(actor, "api_billing.disable")
+
+    def plan_usage(self) -> list[dict]:
+        return []
 
     # Budget
     def spent(self) -> dict[str, float]:

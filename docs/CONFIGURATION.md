@@ -115,6 +115,12 @@ For members the tool groups are limited to those in `access.member_tools`, whate
 | `claude.native_web` | `true` | Use Claude Code's own web search and page reader. |
 | `claude.allow_usage_credits` | `false` | Continue on pay-as-you-go usage credits when the plan's limit is reached. Off means wait for the reset. |
 | `claude.stop_at_utilization` | `0.97` | Stop at this share of the limit when usage credits are on in your account. |
+| `chatgpt.enabled` | `true` | Use OpenAI models through the Codex CLI, signed in with your own ChatGPT plan. |
+| `chatgpt.command` | `"codex"` | The Codex command or its full path. |
+| `chatgpt.effort` | `""` | Reasoning effort. Empty follows claude.effort, or the model's default. One of: (empty), low, medium, high, xhigh, max. |
+| `chatgpt.native_web` | `true` | Use OpenAI's own web search. |
+| `chatgpt.allow_credits` | `false` | Continue on credits you bought when the plan's included use is spent. Off means wait for the reset. |
+| `chatgpt.stop_at_utilization` | `0.97` | Stop at this share of the limit when your ChatGPT account has credits. |
 | `anthropic.models` | `["default", "opus", "sonnet", "haiku"]` | Models offered with API billing. This provider stays off until you confirm it with /provider-enable-api. |
 | `anthropic.daily_limit_usd` | `2.0` | API spending per day at most. |
 | `anthropic.monthly_limit_usd` | `20.0` | API spending per month at most. |

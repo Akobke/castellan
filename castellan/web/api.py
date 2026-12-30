@@ -20,7 +20,7 @@ from .. import __version__, backup, log
 from ..access import OWNER
 from ..commands import read_logs
 from ..config import SECRET_KEYS, ConfigError
-from ..providers.base import ProviderError
+from ..providers.base import LABELS, ProviderError
 from ..schema import CATEGORIES
 from ..tools import workspace
 from .auth import COOKIE, Sessions, check_password, hash_password
@@ -126,11 +126,8 @@ def create_api(app) -> FastAPI:
         for name in ("openrouter", "anthropic"):
             if hasattr(app.providers.get(name), "spent"):
                 metered[name] = {**app.providers[name].spent(), "daily_limit": cfg.get(f"{name}.daily_limit_usd"), "monthly_limit": cfg.get(f"{name}.monthly_limit_usd")}
-        limits = getattr(app.providers.get("claude"), "limits", {})
-        used = limits.get("utilization")
-        plan = {"type": limits.get("rateLimitType", ""), "percent": None if used is None else used if used > 1.5 else used * 100,
-                "resets_at": limits.get("resetsAt"), "seen": limits.get("seen")} if limits else None
-        return {"last_30_days": rows, "metered": metered, "claude_limit": plan}
+        plans = [{"provider": n, "label": LABELS[n], **w} for n in ("claude", "chatgpt") if n in app.providers for w in app.providers[n].plan_usage()]
+        return {"last_30_days": rows, "metered": metered, "plans": plans}
 
     @api.get("/api/overview")
     async def overview():
@@ -230,6 +227,20 @@ def create_api(app) -> FastAPI:
         if action == "disable":
             return {"message": app.disable_api_billing(OWNER, "dashboard")}
         raise HTTPException(404, "unknown action")
+
+    # Signing in to a plan. The answers hold a one-time address or code, never a credential.
+    @api.post("/api/signin/{name}")
+    async def signin(name: str):
+        return await app.signin.start(name, OWNER, "dashboard")
+
+    @api.post("/api/signin/{name}/code")
+    async def signin_code(name: str, code: str = Body(embed=True)):
+        return {"message": await app.signin.submit(name, code, OWNER)}
+
+    @api.delete("/api/signin/{name}")
+    async def signin_cancel(name: str):
+        await app.signin.cancel(name)
+        return {"ok": True}
 
     @api.post("/api/providers/refresh")
     async def refresh():

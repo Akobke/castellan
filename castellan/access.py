@@ -73,8 +73,8 @@ class Access:
         """Why this person may not use a provider, or an empty string."""
         if who.owner or name == "local":
             return ""
-        if name == "claude":
-            return "the owner's Claude plan is for the owner only"
+        if name in ("claude", "chatgpt"):
+            return f"the owner's {'Claude' if name == 'claude' else 'ChatGPT'} plan is for the owner only"
         return "" if name in set(self.cfg.get("access.member_providers")) & set(MEMBER_PROVIDERS) else "not enabled for server members"
 
     # Quotas

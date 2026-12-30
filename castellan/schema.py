@@ -11,10 +11,10 @@ from typing import Any, Callable
 
 CATEGORIES = ("conversation", "reasoning", "coding", "infrastructure", "research", "image_generation", "image_analysis", "embeddings",
               "classification", "background")
-PROVIDERS = ("claude", "anthropic", "ollama", "openrouter", "local")
+PROVIDERS = ("claude", "chatgpt", "anthropic", "ollama", "openrouter", "local")
 # What a server member can ever be given. Configuration may narrow this, never widen it.
 MEMBER_GROUPS = ("web", "memory", "conversations", "delegate", "files", "owner", "plan", "tasks", "image", "workspace")
-# A Claude plan is for its subscriber only (Anthropic's terms), so "claude" can never be listed here.
+# A Claude or ChatGPT plan belongs to one person, so "claude" and "chatgpt" can never be listed here.
 MEMBER_PROVIDERS = ("ollama", "openrouter", "anthropic")
 EVENTS = ("task_completed", "task_failed", "task_blocked", "needs_input", "approval", "system", "scheduled", "discovery", "provider", "self_update", "digest", "decision")
 SEVERITIES = ("low", "normal", "high", "critical")
@@ -192,6 +192,12 @@ _ROWS: dict[str, list[tuple]] = {
         ("claude.native_web", True, "Use Claude Code's own web search and page reader."),
         ("claude.allow_usage_credits", False, "Continue on pay-as-you-go usage credits when the plan's limit is reached. Off means wait for the reset."),
         ("claude.stop_at_utilization", 0.97, "Stop at this share of the limit when usage credits are on in your account.", {"low": 0.1, "high": 1}),
+        ("chatgpt.enabled", True, "Use OpenAI models through the Codex CLI, signed in with your own ChatGPT plan."),
+        ("chatgpt.command", "codex", "The Codex command or its full path."),
+        ("chatgpt.effort", "", "Reasoning effort. Empty follows claude.effort, or the model's default.", {"choices": ("", "low", "medium", "high", "xhigh", "max")}),
+        ("chatgpt.native_web", True, "Use OpenAI's own web search."),
+        ("chatgpt.allow_credits", False, "Continue on credits you bought when the plan's included use is spent. Off means wait for the reset."),
+        ("chatgpt.stop_at_utilization", 0.97, "Stop at this share of the limit when your ChatGPT account has credits.", {"low": 0.1, "high": 1}),
         ("anthropic.models", ["default", "opus", "sonnet", "haiku"], "Models offered with API billing. This provider stays off until you confirm it with /provider-enable-api."),
         ("anthropic.daily_limit_usd", 2.0, "API spending per day at most."),
         ("anthropic.monthly_limit_usd", 20.0, "API spending per month at most."),
@@ -214,11 +220,11 @@ _ROWS: dict[str, list[tuple]] = {
     "providers/routing.yaml": [
         ("routing.default", "auto", "Global model choice. auto follows the policies; otherwise <provider>/<model>.", {"check": model_ref}),
         ("routing.policies", {
-            "conversation": ["claude/default", "ollama/auto", "openrouter/auto"], "reasoning": ["claude/default", "ollama/auto", "openrouter/auto"],
-            "coding": ["claude/default", "ollama/auto", "openrouter/auto"], "infrastructure": ["claude/default", "ollama/auto"],
-            "research": ["claude/default", "ollama/auto", "openrouter/auto"], "image_generation": ["openrouter/auto"],
-            "image_analysis": ["claude/default", "ollama/auto", "openrouter/auto"], "embeddings": ["ollama/auto", "local/auto"],
-            "classification": ["ollama/auto", "claude/haiku"], "background": ["ollama/auto", "claude/haiku", "openrouter/auto"],
+            "conversation": ["claude/default", "chatgpt/default", "ollama/auto", "openrouter/auto"], "reasoning": ["claude/default", "chatgpt/default", "ollama/auto", "openrouter/auto"],
+            "coding": ["claude/default", "chatgpt/default", "ollama/auto", "openrouter/auto"], "infrastructure": ["claude/default", "chatgpt/default", "ollama/auto"],
+            "research": ["claude/default", "chatgpt/default", "ollama/auto", "openrouter/auto"], "image_generation": ["openrouter/auto"],
+            "image_analysis": ["claude/default", "chatgpt/default", "ollama/auto", "openrouter/auto"], "embeddings": ["ollama/auto", "local/auto"],
+            "classification": ["claude/haiku", "ollama/auto", "chatgpt/default"], "background": ["claude/haiku", "ollama/auto", "chatgpt/default", "openrouter/auto"],
         }, "Models per kind of work, in order of preference.", {"free": True, "check": _policies}),
         ("routing.fallback", True, "Try the next model when one breaks or cannot do the work."),
         ("routing.fallback_categories", ["conversation", "classification", "background", "embeddings", "image_analysis"],
