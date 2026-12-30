@@ -416,7 +416,8 @@ class Config:
             if text and self.last_good(file) != text and (self.config_dir / file).exists():
                 folder = self._history(file)
                 stamp = int(time.time() * 1000)
-                _write(folder / f"{stamp}~{re.sub(r'[^\w. :-]', '_', actor)[:40]}", text)
+                who = re.sub(r"[^\w. :-]", "_", actor)[:40]
+                _write(folder / f"{stamp}~{who}", text)
                 for old in sorted(folder.glob("*"))[:-self.get("retention.config_versions")]:
                     old.unlink()
 
