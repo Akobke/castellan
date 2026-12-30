@@ -48,6 +48,12 @@ jobs:
           printf 'a-password-for-ci\n' | ~/.local/bin/castellan set-password --stdin
           curl -fsS http://127.0.0.1:8787/api/session
           ~/.local/bin/castellan doctor || true
+      - name: The test suite leaves the installed service alone, also as root
+        run: |
+          state() { systemctl show castellan -p MainPID -p ActiveState -p ExecMainStartTimestampMonotonic; sha256sum /etc/systemd/system/castellan.service; }
+          before=$(state)
+          sudo -H env PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -q -n 4 -p no:cacheprovider
+          [ "$(state)" = "$before" ]
       - name: The service comes back after it is killed
         run: |
           before=$(pgrep -f "castellan serve" | head -1)
