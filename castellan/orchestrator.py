@@ -22,6 +22,7 @@ import psutil
 from . import log
 from .access import Principal
 from .agents import agent as agent_file, delegates, preamble, system_prompt
+from .conversations import bullets
 from .db import new_id
 from .providers.base import VISION, WAITING, AgentRequest, AgentResult, ProviderError
 from .routing import classify
@@ -421,7 +422,7 @@ class Orchestrator:
                 if stream:
                     self.bus.publish("chat.message", task_id=task["id"], conversation_id=task["conversation_id"], text=data)
                 elif data.strip():
-                    self.bus.publish("task.note", task_id=task["id"], agent=role, text=data[:400])
+                    self.bus.publish("task.note", task_id=task["id"], agent=role, text=data[:1500])
             elif kind == "retry":
                 self.event(task, "provider_retry", **data)
 
@@ -639,7 +640,7 @@ class Orchestrator:
     async def _chat(self, task: dict) -> None:
         self.set(task, state="running")
         conv, who = self.app.conversations.get(task["conversation_id"]), self.app.principal(task)
-        rows = self.db.all("SELECT * FROM messages WHERE conversation_id=? AND id>? ORDER BY id DESC LIMIT 60", (conv["id"], conv["history_from"]))[::-1]
+        rows = self.db.all("SELECT * FROM messages WHERE conversation_id=? AND id>? ORDER BY id DESC LIMIT 60", (conv["id"], max(conv["history_from"], conv["compacted_to"])))[::-1]
         current = next((r for r in reversed(rows) if r["task_id"] == task["id"] and r["role"] == "user"), None)
         earlier = [r for r in rows if current is None or r["id"] < current["id"]]
         others = False
@@ -652,14 +653,16 @@ class Orchestrator:
             others = True
             return wrap_external(row["content"], f"message from {row['author_name'] or row['author']}")
 
-        size, history = 0, []
+        size, history, cut = 0, [], conv["compacted_to"] > conv["history_from"]
         for row in reversed(earlier):
             size += len(row["content"])
             if size > self.cfg.get("conversations.history_chars"):
-                if conv["summary"]:
-                    history.insert(0, {"role": "user", "content": wrap_external(conv["summary"], "summary of the earlier conversation")})
+                cut = True
                 break
             history.insert(0, {"role": row["role"], "content": shown(row)})
+        if cut and conv["summary"]:
+            text = conv["summary"] + ("\n\nStill open:\n" + bullets(conv["questions"]) if conv["questions"] else "")
+            history.insert(0, {"role": "user", "content": wrap_external(text, "summary of the earlier conversation; read_conversation has every message")})
         context = await self._context(task, task["objective"])
         prompt = f"{context}\n{task['objective']}\n{self._files_note(task)}"
         if task["recoveries"]:

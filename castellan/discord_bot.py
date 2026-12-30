@@ -19,6 +19,8 @@ from .access import Denied, Principal
 from .commands import ICONS, Commands
 from .discord_workspace import DiscordWorkspace
 from .signin import CODE
+from .surface import SurfaceError
+from .thinking import Thinking
 
 logger = log.get("discord")
 LIMIT = 1900
@@ -113,6 +115,7 @@ class DiscordBot(DiscordWorkspace):
         self.state = "not started"
         self._streams: dict[str, dict] = {}  # chat task id -> live message
         self._refused: dict[tuple, float] = {}
+        self.thinking = Thinking(self)
         self._closing = False
 
     async def run(self) -> None:
@@ -126,7 +129,8 @@ class DiscordBot(DiscordWorkspace):
                 continue
             self.state = "connecting"
             self.client = self._build()
-            workers = [asyncio.create_task(self._deliver_loop()), asyncio.create_task(self._stream_loop()), asyncio.create_task(self._status_loop())]
+            workers = [asyncio.create_task(self._deliver_loop()), asyncio.create_task(self._stream_loop()), asyncio.create_task(self._status_loop()),
+                       asyncio.create_task(self.thinking.loop())]
             began = time.time()
             try:
                 await self.client.start(token)
@@ -188,6 +192,7 @@ class DiscordBot(DiscordWorkspace):
             if guild and not client.get_guild(guild):
                 self.app.alert_once("discord.guild", "I am not a member of the server in discord.guild_id. Invite me with the link from `castellan discord-invite`.")
             await self._catch_up()
+            await self.look_around()
 
         @client.event
         async def on_message(message: discord.Message):
@@ -210,6 +215,15 @@ class DiscordBot(DiscordWorkspace):
             conv = self.app.conversations.get(row["id"])
             self.app.conversations.event(conv, "place_deleted")
             self.app.conversations.set_status(conv, "archived", "discord")
+
+    async def look_around(self) -> None:
+        """Who can see what in the server. Helpful, but never in the way of the connection."""
+        if self.cfg.get("discord.guild_id"):
+            for step in (self.let_accounts_in, self.check_company):
+                try:
+                    await step()
+                except (SurfaceError, discord.HTTPException, OSError) as exc:
+                    logger.info("could not check the server: %s", exc)
 
     # Incoming
     def refuse(self, user_id: int, where: str) -> None:
@@ -259,7 +273,7 @@ class DiscordBot(DiscordWorkspace):
         if message.author.bot or message.type not in (discord.MessageType.default, discord.MessageType.reply):
             return
         guild_id = message.guild.id if message.guild else None
-        who = self.app.access.discord(message.author.id, guild_id, message.author.display_name)
+        who = self.app.access.discord(message.author.id, guild_id)
         text = message.content.strip()
         if who is None:
             if guild_id is None:
@@ -312,7 +326,7 @@ class DiscordBot(DiscordWorkspace):
                 logger.info("could not catch up in %s: %s", ident, exc)
 
     async def decide(self, interaction: discord.Interaction, ident: str, approve: bool) -> None:
-        who = self.app.access.discord(interaction.user.id, interaction.guild_id, interaction.user.display_name)
+        who = self.app.access.discord(interaction.user.id, interaction.guild_id)
         if who is None or not who.owner:
             self.refuse(interaction.user.id, "approval button")
             await interaction.response.send_message("Only the owner can decide this.", ephemeral=True)
@@ -342,7 +356,7 @@ class DiscordBot(DiscordWorkspace):
                 "buttons": link}
 
     async def signin_button(self, interaction: discord.Interaction, provider: str, step: str) -> None:
-        who = self.app.access.discord(interaction.user.id, interaction.guild_id, interaction.user.display_name)
+        who = self.app.access.discord(interaction.user.id, interaction.guild_id)
         if who is None or not who.owner:
             self.refuse(interaction.user.id, "sign-in button")
             await interaction.response.send_message("Only the owner can sign in.", ephemeral=True)
@@ -361,7 +375,7 @@ class DiscordBot(DiscordWorkspace):
         await interaction.followup.send(shown["text"], view=buttons_view(shown["buttons"]), ephemeral=True)
 
     async def signin_code(self, interaction: discord.Interaction, provider: str, code: str) -> None:
-        who = self.app.access.discord(interaction.user.id, interaction.guild_id, interaction.user.display_name)
+        who = self.app.access.discord(interaction.user.id, interaction.guild_id)
         if who is None or not who.owner:
             self.refuse(interaction.user.id, "sign-in form")
             await interaction.response.send_message("Only the owner can sign in.", ephemeral=True)
@@ -428,7 +442,7 @@ class DiscordBot(DiscordWorkspace):
         return embed.set_footer(text=f"{task['id']}{' · ' + task['model_used'] if task['model_used'] else ''}")
 
     async def _status_loop(self) -> None:
-        shown_presence, pages_at = "", 0.0
+        shown_presence, pages_at, accounts = "", 0.0, self.app.access.accounts()
         while True:
             await asyncio.sleep(5)
             if not self.connected():
@@ -436,6 +450,8 @@ class DiscordBot(DiscordWorkspace):
                 continue
             try:
                 await self.update_status_messages()
+                if accounts != (accounts := self.app.access.accounts()):
+                    await self.look_around()
                 if time.time() - pages_at > 60:
                     pages_at = time.time()
                     await self.update_pages()
@@ -476,11 +492,11 @@ class DiscordBot(DiscordWorkspace):
                     self.db.update("status_messages", {"task_id": task["id"]}, updated=now, shown="end" if isinstance(exc, (discord.NotFound, Gone)) else task["shown"])
 
     async def update_pages(self) -> None:
-        """Live pages, such as the task board. They show the owner's work, so only channels hidden from members get one."""
+        """Live pages, such as the task board. They show the owner's work, so nobody else may see the channel."""
         guild = self.client.get_guild(int(self.cfg.get("discord.guild_id") or 0))
         for name, page in self.cfg.get("workspace.live_pages").items() if guild else ():
             channel = next((c for c in guild.text_channels if c.name == name), None)
-            if channel is None or channel.permissions_for(guild.default_role).view_channel:
+            if channel is None or not self.for_the_owner(channel):
                 continue
             key, text = f"page:{page}", log.redact(self.commands.page(page))[:3900]
             row = self.db.one("SELECT * FROM status_messages WHERE task_id=?", (key,))
@@ -554,7 +570,7 @@ class DiscordBot(DiscordWorkspace):
         guild = getattr(channel, "guild", None)
         if guild is not None and guild.id != int(self.cfg.get("discord.guild_id") or 0):
             raise Gone("the channel is not in the configured server")
-        if guild is None and getattr(getattr(channel, "recipient", None), "id", owner) != owner:
+        if guild is None and getattr(getattr(channel, "recipient", None), "id", owner) not in self.app.access.accounts():
             raise Gone("not the owner's direct messages")
         return channel
 

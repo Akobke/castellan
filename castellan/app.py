@@ -213,17 +213,15 @@ class App:
 
     async def start_task(self, who: Principal, objective: str, conv: dict | None, thread: bool = True, **options) -> dict:
         """Start background work. In a server channel it gets its own thread, so the channel stays readable."""
-        self.access.check_quota(who, background=True)
+        self.access.check_quota(who)
         task = self.orchestrator.submit(objective, conversation_id=conv["id"] if conv else None, creator=who.key, **options)
         if conv and thread and conv["channel"] == "discord" and conv["kind"] == "channel" and self.cfg.get("discord.task_threads") and self.surface.connected():
             try:
-                private = not who.owner and self.cfg.get("discord.private_member_threads") and conv["visibility"] == "private"
                 kind = "research" if task["role"] == "researcher" else "ops" if task["role"] == "devops" else "task"
                 name = self.channel_name(kind, task["title"])
                 channel = conv["external_id"].partition(":")[0]
-                ident = await self.surface.create_thread(channel, name, f"**Objective:** {objective[:1500]}\nTask `{task['id']}`. I report progress and the result here.",
-                                                         member_id=who.id, private=private)
-                place = self.conversations.open("discord", ident, task["title"], "thread", who.key, "private" if private else conv["visibility"], conv["guild_id"],
+                ident = await self.surface.create_thread(channel, name, f"**Objective:** {objective[:1500]}\nTask `{task['id']}`. I report progress and the result here.")
+                place = self.conversations.open("discord", ident, task["title"], "thread", who.key, conv["visibility"], conv["guild_id"],
                                                 channel, conv["project_id"], objective[:500])
                 self.conversations.message(place, "user", objective, who.key, who.name)
                 self.conversations.write(self.conversations.relate(conv, place["id"]))
@@ -396,7 +394,7 @@ class App:
         """Conversation records, digests, reminders and expired approvals, once a minute."""
         while True:
             await asyncio.sleep(60)
-            for step in (self.conversations.maintain, self.notifier.maintain, self.approvals.expire, lambda: workspace_tools.tidy(self)):
+            for step in (self.conversations.maintain, self.conversations.compact, self.notifier.maintain, self.approvals.expire, lambda: workspace_tools.tidy(self)):
                 try:
                     done = step()
                     if asyncio.iscoroutine(done):

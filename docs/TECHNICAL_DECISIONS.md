@@ -7,13 +7,13 @@
 | Official Codex CLI for ChatGPT, not the API | It uses the plan you have. An API key would be billed separately. | A second program to keep up to date |
 | Signing in through the bot starts the provider's program | Passwords and logins stay between you and the provider | Claude's one-time code passes through Discord |
 | Castellan's own tools for every model | One place for permissions, logs, limits and injection rules | The CLIs' built-in tools are unused |
-| Members never use the owner's plans | They belong to one person; Anthropic's terms | Members need Ollama or OpenRouter |
-| Members cannot run code | Without a separate sandbox it would be host access | "Coding" for members means writing files |
+| Only the owner is served, from any of their accounts | One person uses it. Fewer rules, and nothing to get wrong | Sharing it with others means a second installation |
+| Quiet chats continue from a summary | A long session is sent again with every message and uses up the plan | Details that are not in the summary have to be looked up |
 | Tasks wait at a usage limit by default | Half a task by a weaker model is worse than a later whole one | Configurable per kind of work |
 | A second agent checks results | It finds unfinished work that the first one calls done | About one extra run per task; can be turned off |
 | Configuration in files, state in the database | Files can be edited, compared and copied. State needs transactions. | Two places |
 | Same folders on Linux and macOS | One set of instructions | Not the usual place on macOS |
-| Private memory stays out of shared channels, also for the owner | Others read along | The agent knows less there |
+| The server counts as private while `discord.private_server` is on | It is the agent's notebook, and only you read it | You have to keep others out; Castellan tells you when it sees other accounts |
 | A run that has read outside content cannot change settings | Text on a website must not reconfigure the agent | You sometimes repeat a request |
 | No command blocklist for the owner | You asked for full administration. Blocklists are easy to get around and give false safety. | The log is the control: every command, its output and its cause are kept |
 | Protected settings by request, not by the agent | Plain words are enough, but the decision is a button only the owner can press | One more step |

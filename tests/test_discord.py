@@ -15,7 +15,7 @@ from castellan.providers.anthropic_api import AnthropicApiProvider
 from castellan.surface import SurfaceError
 from tests.conftest import wait_state
 
-OWNER, ANN, BOB, STRANGER, ME = 111111111111111111, 222222222222222222, 333333333333333333, 666666666666666666, 999999999999999999
+OWNER, IPAD, ANN, BOB, STRANGER, ME = 111111111111111111, 444444444444444444, 222222222222222222, 333333333333333333, 666666666666666666, 999999999999999999
 GUILD = 777777777777777777
 
 
@@ -76,7 +76,15 @@ class Place:
 
 class Channel(Place, discord.TextChannel):
     def permissions_for(self, role):
+        if role.id in (ME, *getattr(self, "let_in", ())):
+            return NS(view_channel=True)
         return NS(view_channel=not (self.hidden or self.category and self.category.overwrites))
+
+
+    async def set_permissions(self, member, view_channel, reason):
+        if self.guild.refuses:
+            raise gone(403)
+        self.let_in = {*getattr(self, "let_in", ()), member.id}
 
 
 class Thread(Place, discord.Thread):
@@ -94,6 +102,14 @@ class Guild:
         self.channels, self.categories, self.count = {}, [], 10**17
         self.me = discord.Object(ME)
         self.me.guild_permissions = NS(**dict.fromkeys(PERMISSIONS, True))
+        self.people, self.refuses = {OWNER: True}, False  # account -> administrator?
+
+    member_count = property(lambda self: len(self.people) + 1)
+
+    async def fetch_member(self, ident):
+        if ident not in self.people:
+            raise gone()
+        return NS(id=ident, guild_permissions=NS(administrator=self.people[ident]))
 
     text_channels = property(lambda self: [c for c in self.channels.values() if not isinstance(c, Thread)])
 
@@ -110,7 +126,7 @@ class Guild:
         return self.channels.get(ident)
 
     async def create_category(self, name, reason=None, overwrites=None):
-        self.categories.append(NS(name=name, id=self.next_id(), overwrites=overwrites))
+        self.categories.append(NS(name=name, id=self.next_id(), overwrites=overwrites, permissions_for=lambda who: NS(view_channel=True)))
         return self.categories[-1]
 
     async def create_text_channel(self, name, category=None, topic="", reason=None, overwrites=None):
@@ -174,12 +190,6 @@ async def finish(w, kind="chat"):
     await w.bot.flush()
 
 
-def members(name="ollama"):
-    from tests.conftest import FakeProvider
-
-    return {name: FakeProvider(name, lambda req: "local answer", models=("m",))}
-
-
 # Who is heard
 async def test_direct_messages_are_for_the_owner_only(world):
     w = await world()
@@ -195,18 +205,25 @@ async def test_direct_messages_are_for_the_owner_only(world):
     assert w.dm.texts() == ["pong"]
 
 
-async def test_members_need_no_allowlist_but_only_in_the_home_server(world):
-    w = await world(**members())
+async def test_only_the_owners_accounts_are_heard_in_the_server(world):
+    w = await world()
     other = Channel(5, NS(id=12345))
-    for who in (OWNER, ANN):
-        await w.bot.on_message(message(other, who, f"<@{ME}> hi"))
-    assert w.app.db.scalar("SELECT COUNT(*) FROM tasks") == 0
-    await w.bot.on_message(message(w.room, ANN, f"<@{ME}> hi"))
+    await w.bot.on_message(message(other, OWNER, f"<@{ME}> hi"))
+    for who in (ANN, IPAD):
+        await w.bot.on_message(message(w.room, who, f"<@{ME}> hi"))
+    assert w.app.db.scalar("SELECT COUNT(*) FROM tasks") + w.app.db.scalar("SELECT COUNT(*) FROM messages") == 0 and w.room.sent == []
+    w.app.configure({"access.accounts": [IPAD]}, "test")
+    ipad_dm = w.guild.channels[600] = Channel(600, None, "ipad")
+    ipad_dm.recipient = NS(id=IPAD)
+    await w.bot.on_message(message(w.room, IPAD, f"<@{ME}> hi"))
+    await w.bot.on_message(message(ipad_dm, IPAD, "hi"))
     await finish(w)
-    assert w.room.texts() == ["local answer"] and w.app.db.one("SELECT creator FROM tasks")["creator"] == f"member:{ANN}"
-    w.app.configure({"access.members_enabled": False}, "test")
-    await w.bot.on_message(message(w.room, ANN, f"<@{ME}> hi"))
-    assert w.app.db.scalar("SELECT COUNT(*) FROM tasks") == 1
+    assert w.room.texts() == ipad_dm.texts() == ["pong"] and w.dm.sent == []  # answered where it was asked
+    assert {r["creator"] for r in w.app.db.all("SELECT creator FROM tasks")} == {"owner"}
+    ipad_dm.recipient = NS(id=ANN)
+    w.app.notifier.queue("600", {"text": "x", "title": "", "task_id": "", "kind": "notice", "state": ""}, private=False)
+    await w.bot.flush()
+    assert len(ipad_dm.sent) == 1
 
 
 async def test_what_counts_as_addressed(world):
@@ -225,22 +242,6 @@ async def test_what_counts_as_addressed(world):
     assert await heard("chatter")
     w.app.configure({"discord.channel_ids": [12345678901234567]}, "test")
     assert not await heard("chatter")
-
-
-async def test_people_in_one_channel_keep_separate_records(world):
-    w = await world(**members())
-    for who in (ANN, BOB):
-        await w.bot.on_message(message(w.room, who, f"<@{ME}> my code word is word{who % 10}"))
-    await finish(w)
-    rows = w.app.db.all("SELECT * FROM conversations ORDER BY created")
-    assert [r["creator"] for r in rows] == [f"member:{ANN}", f"member:{BOB}"] and {r["visibility"] for r in rows} == {"private"}
-    ann, bob = Principal("member", str(ANN)), Principal("member", str(BOB))
-    assert not await w.app.conversations.search(bob, "word2")
-    assert all(c["creator"] == bob.key for c in await w.app.conversations.search(bob, "code word"))
-    with pytest.raises(ValueError):
-        w.app.conversations.allowed(bob, rows[0]["id"])
-    assert w.app.conversations.allowed(ann, rows[0]["id"])
-    assert "word2" not in str(w.app.providers["ollama"].calls[-1].messages)
 
 
 async def test_a_message_seen_twice_runs_once_and_missed_ones_are_caught_up(world):
@@ -336,6 +337,7 @@ async def test_live_pages_are_one_edited_message_in_hidden_channels(world):
     await wait_state(w.app, task["id"], "completed")
     await w.bot.update_pages()
     assert len(board.sent) == 1 and "Count the boats" in board.texts()[0]
+    w.app.configure({"discord.private_server": False}, "test")
     board.hidden, board.parent_cat = False, None  # someone opened the channel to everyone
     w.app.orchestrator.submit("Secret work")
     await w.bot.update_pages()
@@ -345,7 +347,11 @@ async def test_live_pages_are_one_edited_message_in_hidden_channels(world):
 async def test_shared_decisions_are_posted_and_private_ones_are_not(world):
     w = await world()
     log = w.guild.add("decisions")
-    w.app.conversations.decide("Private: sell the boat", w.bot.place(w.dm, BOSS), "owner")
+    w.app.conversations.decide("Sell the boat", w.bot.place(w.dm, BOSS), "owner")
+    await w.bot.flush()
+    assert "boat" in log.sent.pop().embed.description  # the server is the owner's own
+    w.app.configure({"discord.private_server": False}, "test")
+    w.app.conversations.decide("Private: sell the car", w.bot.place(w.dm, BOSS), "owner")
     shared = w.app.conversations.open("discord", str(w.room.id), "team", "channel", "owner", "server")
     w.app.conversations.decide("We paint it red", shared, "owner", "visible in fog")
     await w.bot.flush()
@@ -380,15 +386,6 @@ async def test_a_task_gets_its_own_thread_with_status_and_result(world):
     await w.bot.flush()
     assert thread.sent[1].edits == 1 and "Completed" in thread.sent[1].embed.description
     assert thread.texts()[2] == "Task completed. Here is the result.\n\nthe harbor is mapped" and w.room.sent == []
-
-
-async def test_members_threads_are_private_to_them(world):
-    w = await world(**members())
-    ann = Principal("member", str(ANN), "Ann")
-    await w.app.start_task(ann, "Compare lamps", w.bot.place(w.room, ann))
-    thread = next(c for c in w.guild.channels.values() if isinstance(c, Thread))
-    assert thread.private and thread.members_added == [ANN]
-    assert w.app.conversations.find("discord", str(thread.id))["visibility"] == "private"
 
 
 async def test_progress_can_be_silenced_here_only(world):
@@ -447,7 +444,7 @@ async def test_slash_commands_are_registered_and_gated(world):
     assert set("help status tasks task task-list task-cancel task-pause task-resume agents agent-status model models memory recall conversation conversations new-thread "
                "new-channel summarize archive heartbeat system logs usage providers queue provider-set provider-enable-api provider-disable-api routing config setup".split()) <= names
     assert all(c.allowed_contexts.guild is False for c in tree.get_commands())
-    for user, guild in ((STRANGER, None), (OWNER, 5), (ANN, None)):
+    for user, guild in ((STRANGER, None), (OWNER, 5), (ANN, None), (ANN, GUILD)):
         i = interaction(user, guild)
         assert not await tree.interaction_check(i) and "not available" in i.replies[0]
 
@@ -457,12 +454,8 @@ async def test_slash_commands_are_registered_and_gated(world):
         assert await tree.interaction_check(i)
         await tree.get_command(name, guild=home).callback(i, **options)
         return i.replies[0]
-    for name in ("logs", "config", "usage", "providers", "provider-enable-api", "restart", "system", "setup", "login"):
-        assert "Only the owner" in await call(name, ANN), name
-    assert "⚠️" in await call("model", ANN, name="ollama/m", scope="global")
-    assert w.app.cfg.get("routing.default") == "auto"
     for name in ("status", "tasks", "task-list", "queue", "help", "conversation", "conversations", "projects", "models", "agents", "memory", "decisions"):
-        assert await call(name, ANN) and not (await call(name, OWNER)).startswith("⚠️"), name
+        assert not (await call(name, OWNER)).startswith("⚠️"), name
     for name in ("system", "usage", "providers", "routing", "skills", "tools", "logs", "digest", "approvals", "config", "notifications", "heartbeat"):
         assert not (await call(name, OWNER)).startswith("⚠️"), name
 
@@ -517,3 +510,101 @@ async def test_quiet_hours_severity_routes_and_digest(world, monkeypatch):
     w.app.notifier.maintain()
     digests = [r for r in w.app.db.all("SELECT payload FROM outbox") if "Digest for" in r["payload"]]
     assert len(digests) == 1 and "Paint the lighthouse" in digests[0]["payload"]
+
+
+# A notebook
+async def test_notes_are_collected_by_topic_and_found_again(world):
+    w = await world()
+
+    async def writes(req):
+        say = str(req.messages[-1]["content"])
+        if "write" in say:
+            return (await req.tools.call("note", {"text": f"The pump needs oil. {say[-3:]}", "topic": "Garden pump"})).text
+        return (await req.tools.call("note", {"text": "x", "channel": "thinking"})).text
+    w.app.providers["claude"].handler = writes
+    for text in ("write one", "write two"):
+        w.app.receive(w.bot.place(w.dm, BOSS), text)
+        await finish(w)
+    notes = next(c for c in w.guild.text_channels if c.name == "notes")  # made when it was first needed
+    threads = [c for c in w.guild.channels.values() if isinstance(c, Thread)]
+    assert len(threads) == 1 and threads[0].name == "Garden pump" and threads[0].parent_id == notes.id and len(threads[0].sent) == 2
+    assert "Written down" in w.dm.texts()[0]
+    found = await w.app.conversations.search(BOSS, "garden pump oil")
+    assert any(c["title"] == "Garden pump" for c in found)
+    await w.bot.on_message(message(threads[0], OWNER, "thanks"))  # an answer in the thread continues there
+    await finish(w)
+    assert "automatically" in threads[0].texts()[-1]
+    del w.guild.channels[notes.id]
+    with pytest.raises(SurfaceError, match="was deleted"):  # the owner's choice stands
+        await w.bot.standard_channel("notes")
+    with pytest.raises(SurfaceError, match="no channel"):
+        await w.bot.standard_channel("nonsense")
+
+
+async def test_thoughts_are_shown_while_working_without_the_answer(world):
+    async def model(req):
+        req.on_event("message_end", "The pump is quiet, so I check the fuse first.")
+        await req.tools.call("recall", {"query": "fuse"})
+        req.on_event("message_end", "The key is sk-ant-api03-" + "a" * 40)
+        await req.tools.call("recall", {"query": "key"})
+        req.on_event("message_end", "It was the fuse.")
+        return "It was the fuse."
+    w = await world(model)
+    w.app.configure({"access.accounts": [IPAD]}, "test")
+    with w.app.bus.subscribe() as queue:
+        w.app.receive(w.bot.place(w.dm, BOSS), "why is the pump off?")
+        await finish(w)
+        while not queue.empty():
+            w.bot.thinking.hear(queue.get_nowait())
+    await w.bot.thinking.show()
+    await w.bot.thinking.show()
+    thoughts = next(c for c in w.guild.text_channels if c.name == "thinking")
+    text = thoughts.texts()[0]
+    assert len(thoughts.sent) == 1 and "check the fuse first" in text and "recall" in text and "It was the fuse." not in text and "aaaa" not in text
+    assert thoughts.hidden or thoughts.category.overwrites
+    assert w.bot.thinking.work == {}
+
+
+async def test_no_thoughts_where_others_could_read_them_or_when_turned_off(world):
+    async def model(req):
+        req.on_event("message_end", "A private thought.")
+        await req.tools.call("recall", {"query": "x"})
+        return "done"
+    w = await world(model)
+    room = w.guild.add("thinking")
+    for changes in ({"discord.private_server": False}, {"discord.private_server": True, "workspace.thinking_channel": ""}):
+        w.app.configure(changes, "test")
+        with w.app.bus.subscribe() as queue:
+            w.app.receive(w.bot.place(w.dm, BOSS), "hm")
+            await finish(w)
+            while not queue.empty():
+                w.bot.thinking.hear(queue.get_nowait())
+        await w.bot.thinking.show()
+    assert room.sent == [] and w.bot.thinking.work == {}
+
+
+async def test_the_agent_is_told_about_its_notebook_only_in_a_private_server(world):
+    w = await world()
+    for private in (True, False):
+        w.app.configure({"discord.private_server": private}, "test")
+        await w.bot.on_message(message(w.room, OWNER, f"<@{ME}> hi"))
+        await finish(w)
+    first, second = [c for c in w.app.providers["claude"].calls if not c.schema][-2:]
+    assert "# Your notebook" in first.system and "#thinking" in first.system and "# Your notebook" not in second.system
+
+
+async def test_later_accounts_see_hidden_channels_and_strangers_are_reported(world):
+    w = await world()
+    await w.bot.setup()
+    hidden = next(c for c in w.guild.text_channels if c.name == "alerts")
+    w.guild.people |= {IPAD: False, ANN: False}
+    w.app.configure({"access.accounts": [IPAD]}, "test")
+    w.guild.refuses = True
+    await w.bot.look_around()
+    await w.bot.look_around()
+    await w.bot.flush()
+    said = " ".join(t for c in (w.dm, hidden) for t in c.texts())
+    assert "cannot see these channels" in said and "alerts" in said and said.count("1 other account is") == 1
+    w.guild.refuses = False
+    await w.bot.look_around()
+    assert hidden.let_in == {IPAD}

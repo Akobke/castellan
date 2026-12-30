@@ -43,16 +43,16 @@ async def test_managing_in_plain_words(make_app):
 async def test_protected_settings_wait_for_the_owner(make_app):
     app = await make_app()
     tools = await session(app)
-    old = app.cfg.get("access.members_enabled")
-    asked = await tools.call("settings", {"path": "access.members_enabled", "value": not old})
-    assert "waits" in asked.text and app.cfg.get("access.members_enabled") == old
-    assert not (await tools.call("settings", {"path": "access.members_enabled", "value": "perhaps"})).ok
+    old = app.cfg.get("discord.private_server")
+    asked = await tools.call("settings", {"path": "discord.private_server", "value": not old})
+    assert "waits" in asked.text and app.cfg.get("discord.private_server") == old
+    assert not (await tools.call("settings", {"path": "discord.private_server", "value": "perhaps"})).ok
     for path, value in (("access.owner_id", "1"), ("approvals.required", []), ("anthropic.daily_limit_usd", 900)):
         assert not (await tools.call("settings", {"path": path, "value": value})).ok, path
     waiting = app.approvals.listing()
     assert len(waiting) == 1
     await app.approvals.decide(waiting[0]["id"], True, OWNER, "test")
-    assert app.cfg.get("access.members_enabled") is (not old)
+    assert app.cfg.get("discord.private_server") is (not old)
 
 
 async def test_nothing_changes_after_outside_content(make_app):

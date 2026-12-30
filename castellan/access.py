@@ -1,15 +1,12 @@
 """Who is asking, and what they may do. Every interface and every tool call goes through here.
 
-Nothing in a prompt, a message or a configuration file can widen what `Access` allows: member limits are
-intersected with fixed lists in schema.py, and the owner is recognised only by the configured Discord user ID,
-a dashboard session or the local command line.
+Only the owner is served. The owner is recognised by the immutable user ID of one of their Discord accounts, a dashboard session
+or the local command line; nothing in a prompt or a message changes that. Records of guests from earlier versions keep their
+creator, `member:<id>`. Such a principal can start nothing and use nothing, which the checks below enforce.
 """
 from __future__ import annotations
 
-import datetime as dt
 from dataclasses import dataclass
-
-from .schema import MEMBER_GROUPS, MEMBER_PROVIDERS
 
 
 class Denied(ValueError):
@@ -43,16 +40,17 @@ class Access:
         self.cfg, self.db = cfg, db
 
     # Identity
-    def discord(self, user_id: int, guild_id: int | None, name: str = "") -> Principal | None:
+    def discord(self, user_id: int, guild_id: int | None) -> Principal | None:
         """The principal behind a Discord user ID, or None when they must be ignored."""
-        owner, home = int(self.cfg.get("access.owner_id") or 0), int(self.cfg.get("discord.guild_id") or 0)
+        home = int(self.cfg.get("discord.guild_id") or 0)
         if guild_id is not None and (not home or int(guild_id) != home):
             return None  # another server, even when the owner writes there
-        if owner and int(user_id) == owner:
-            return OWNER
-        if guild_id is None or not self.cfg.get("access.members_enabled"):
-            return None
-        return Principal("member", str(int(user_id)), name)
+        return OWNER if int(user_id) in self.accounts() else None
+
+    def accounts(self) -> list[int]:
+        """The owner's Discord accounts, the main one first."""
+        main = int(self.cfg.get("access.owner_id") or 0)
+        return list(dict.fromkeys([main, *map(int, self.cfg.get("access.accounts"))])) if main else []
 
     def require_owner(self, who: Principal, what: str = "do this") -> None:
         if not who.owner:
@@ -61,35 +59,18 @@ class Access:
 
     # Tools and providers
     def groups(self, who: Principal, wanted: list[str]) -> list[str]:
-        if who.owner:
-            return list(wanted)
-        allowed = set(self.cfg.get("access.member_tools")) & set(MEMBER_GROUPS)
-        return [g for g in wanted if g in allowed]
+        return list(wanted) if who.owner else []
 
     def tool(self, who: Principal, tool) -> bool:
-        return tool.name not in self.cfg.get("tools.disabled") and (who.owner or bool(self.groups(who, [tool.group])) and not tool.owner_only)
+        return tool.name not in self.cfg.get("tools.disabled") and who.owner
 
     def provider(self, who: Principal, name: str) -> str:
         """Why this person may not use a provider, or an empty string."""
-        if who.owner or name == "local":
-            return ""
-        if name in ("claude", "chatgpt"):
-            return f"the owner's {'Claude' if name == 'claude' else 'ChatGPT'} plan is for the owner only"
-        return "" if name in set(self.cfg.get("access.member_providers")) & set(MEMBER_PROVIDERS) else "not enabled for server members"
+        return "" if who.owner or name == "local" else "for the owner only"
 
-    # Quotas
-    def check_quota(self, who: Principal, background: bool = False) -> None:
-        if who.owner:
-            return
-        midnight = dt.datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-        used = self.db.scalar("SELECT COUNT(*) FROM tasks WHERE creator=? AND parent_id IS NULL AND created>=?", (who.key, midnight))
-        if used >= self.cfg.get("access.member_daily_requests"):
-            raise Denied("You have reached today's request limit.")
-        if background:
-            busy = self.db.scalar("SELECT COUNT(*) FROM tasks WHERE creator=? AND parent_id IS NULL AND kind<>'chat' AND state NOT IN "
-                                  "('completed','failed','cancelled')", (who.key,))
-            if busy >= self.cfg.get("access.member_max_tasks"):
-                raise Denied(f"You already have {busy} unfinished tasks. Wait for one to end or cancel one.")
+    def check_quota(self, who: Principal) -> None:
+        if not who.owner:
+            raise Denied("Only the owner can use this agent.")
 
     # Records
     def shared_projects(self) -> list[str]:

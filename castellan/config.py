@@ -23,7 +23,7 @@ from typing import Any
 
 import yaml
 
-from .schema import AGENT_KEYS, FILES, PROMPT_FILES, SETTINGS, agent_problems, problem_with, prompt_problems
+from .schema import AGENT_KEYS, FILES, PROMPT_FILES, RETIRED, SETTINGS, agent_problems, problem_with, prompt_problems
 
 DEFAULT_FILES = Path(__file__).parent / "defaults"
 SECRET_KEYS = ("DISCORD_TOKEN", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "DASHBOARD_PASSWORD_HASH")
@@ -271,6 +271,8 @@ class Config:
             for key, value in values.items():
                 path = f"{group}.{key}"
                 setting = SETTINGS.get(path)
+                if path in RETIRED:
+                    continue
                 if not setting or setting.file != file:
                     problems.append(f"unknown setting {path}" + (f"; it belongs in {setting.file}" if setting else ""))
                 elif problem := problem_with(setting, value):

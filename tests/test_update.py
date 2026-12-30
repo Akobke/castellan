@@ -8,6 +8,7 @@ import time
 
 import pytest
 
+from castellan.db import MIGRATIONS
 from castellan import backup, verify
 from tests.test_install import ROOT, place, run  # noqa: F401  (a fixture)
 
@@ -133,7 +134,7 @@ def test_a_good_update_and_its_undoing_keep_everything(live):
     assert "Result: undone" in done.stdout and "1 new messages" in done.stdout and live.head() == live.before, done.stdout
     time.sleep(1.5)
     live.survived("arrived meanwhile")
-    assert live.ask("PRAGMA user_version") == [2]
+    assert live.ask("PRAGMA user_version") == [len(MIGRATIONS)]
 
 
 def test_a_version_that_does_not_start_is_undone(live):

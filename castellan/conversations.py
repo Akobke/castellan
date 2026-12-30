@@ -96,7 +96,7 @@ class Conversations:
 
     def is_private(self, conv: dict | None) -> bool:
         """True when only the owner reads the replies."""
-        return conv is None or conv["kind"] in ("dm", "dashboard")
+        return conv is None or conv["kind"] in ("dm", "dashboard") or conv["creator"] == "owner" and self.app.cfg.get("discord.private_server")
 
     def allowed(self, who: Principal, ident: str) -> dict:
         conv = self.get(ident)
@@ -213,6 +213,34 @@ class Conversations:
                 log.event(logger, "summary postponed", conversation=row["id"], error=str(exc)[:200])
         return done
 
+    async def compact(self) -> int:
+        """Shorten chats that went quiet. The next answer starts a fresh model session with the summary and the last messages."""
+        idle, keep = self.cfg.get("conversations.compact_idle_minutes") * 60, self.cfg.get("conversations.compact_keep_messages")
+        if not idle:
+            return 0
+        busy = ("EXISTS(SELECT 1 FROM tasks t WHERE t.conversation_id=c.id AND t.kind='chat' AND t.state NOT IN ('completed','failed','cancelled'))")
+        rows = self.db.all(f"SELECT c.id, c.updated FROM conversations c WHERE c.updated<? AND NOT {busy} AND (c.provider_session IS NOT NULL OR "
+                           "(SELECT COUNT(*) FROM messages m WHERE m.conversation_id=c.id AND m.id>MAX(c.history_from, c.compacted_to))>?) "
+                           "ORDER BY c.updated DESC LIMIT 5", (time.time() - idle, keep))
+        done = 0
+        for row in rows:
+            conv = self.get(row["id"])
+            recent = [r["id"] for r in self.db.all("SELECT id FROM messages WHERE conversation_id=? AND id>? ORDER BY id DESC LIMIT ?",
+                                                   (conv["id"], max(conv["history_from"], conv["compacted_to"]), keep + 1))]
+            upto = recent[keep] if len(recent) > keep else conv["compacted_to"]
+            try:
+                while conv["summarized_to"] < upto:  # nothing leaves the chat before the summary has it
+                    conv = await self.summarize(conv)
+            except ProviderError as exc:  # try again in a minute; until then the chat simply stays long
+                log.event(logger, "chat not shortened", conversation=conv["id"], error=str(exc)[:200])
+                continue
+            # A message may have arrived meanwhile. Then the chat is in use again and stays as it is.
+            if self.db.execute(f"UPDATE conversations AS c SET provider_session=NULL, session_model=NULL, compacted_to=? WHERE c.id=? AND c.updated=? AND NOT {busy}",
+                               (upto, conv["id"], row["updated"])):
+                self.event(conv, "compacted", through=upto)
+                done += 1
+        return done
+
     def flush(self) -> None:
         """Before a shutdown: refresh the records of conversations with news, without calling a model."""
         for row in self.db.all("SELECT DISTINCT c.id FROM conversations c JOIN messages m ON m.conversation_id=c.id AND m.id>c.summarized_to"):
@@ -273,7 +301,7 @@ class Conversations:
         if conv:
             self.event(conv, "decision", id=ident, text=text, reason=reason, author=author)
             self.write(conv)
-            shared = conv["visibility"] == "server" or conv["visibility"] == "project" and self.db.scalar("SELECT visibility FROM projects WHERE id=?", (conv["project_id"],)) == "shared"
+            shared = self.app.cfg.get("discord.private_server") and conv["creator"] == "owner" or conv["visibility"] == "server" or conv["visibility"] == "project" and self.db.scalar("SELECT visibility FROM projects WHERE id=?", (conv["project_id"],)) == "shared"
             if shared:  # a decision from a private place is never announced
                 self.app.notify(text + (f"\n-# {reason}" if reason else ""), title=conv["title"], event="decision")
         return ident
@@ -307,6 +335,7 @@ class Conversations:
         if not days:
             return []
         return [self._row(r) for r in self.db.all("SELECT * FROM conversations WHERE status='active' AND kind IN ('channel','thread') AND updated<? "
+                                                  "AND EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=conversations.id AND m.role='user') "
                                                   "ORDER BY updated LIMIT 20", (time.time() - days * 86400,))]
 
     def export(self, conv: dict, fmt: str = "md") -> str:

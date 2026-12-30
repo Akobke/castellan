@@ -185,6 +185,10 @@ MIGRATIONS: list[str] = [
     CREATE TABLE status_messages (
       task_id TEXT PRIMARY KEY, channel_id TEXT NOT NULL, message_id TEXT NOT NULL, shown TEXT NOT NULL DEFAULT '', updated REAL NOT NULL);
     """,
+    # 3: chats are shortened after a quiet spell
+    """
+    ALTER TABLE conversations ADD COLUMN compacted_to INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 

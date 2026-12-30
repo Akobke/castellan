@@ -8,7 +8,8 @@
 |---|---|
 | Task engine: planning, delegation, checking, retries, queue, dependencies, crash recovery | Automated tests |
 | Usage limits: checkpoint, restart while waiting, resume without repeating finished steps, never API billing | Automated tests with simulated limits |
-| Access: owner-only direct messages, members, other servers, private memories and conversations, member files, internal network addresses | Automated tests, also at the level of single tool calls |
+| Access: only the owner's accounts, other servers, private memories, internal network addresses | Automated tests, also at the level of single tool calls |
+| Notes, the #thinking channel, several accounts, shortening quiet chats | Automated tests with a **simulated** Discord |
 | Discord: records, threads, channels, projects, status messages, live pages, approvals, commands, reconnect, outbox, `/setup` twice | Automated tests with a **simulated** Discord |
 | Configuration: validation, hot reload, versions, last working version, precedence, agents from files, export and import | Automated tests |
 | Claude Pro through the Claude Code CLI: chat with a shell tool, image understanding, delegation with independent check | Live run on macOS on 30 December 2026. All runs were counted to the subscription. |
@@ -35,7 +36,9 @@
 
 ## Known limits
 
-- Members of the server cannot use your Claude or ChatGPT plan and cannot run code. They need Ollama or OpenRouter.
+- It serves one person. Other people in the server get no answer, but they can read channels that are visible to them.
+- #thinking shows what the agent says between steps. The model's hidden reasoning is not available.
+- When a quiet chat is shortened, details that are in neither the summary nor the last messages must be looked up. Every message stays in the record.
 - An agent with a shell can also change Castellan's own files. Every command is logged; there is no blocklist, as requested.
 - Marking outside content as data lowers the risk of prompt injection but does not remove it. The rule against changing settings after reading outside content holds for that run only.
 - Bought ChatGPT credits are protected by a check every two minutes, not by a hard stop at OpenAI.
@@ -44,4 +47,3 @@
 - Scheduled and heartbeat tasks run in one pass, without the independent check.
 - The macOS service runs while you are logged in.
 - One machine, one owner. PostgreSQL is prepared for in the design, not built.
-- The owner can read every conversation in the dashboard, also members' private ones. Tell your members.

@@ -46,6 +46,9 @@ def main(argv: list[str] | None = None) -> None:
     secret.add_argument("name", choices=["DISCORD_TOKEN", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY"])
     owner = sub.add_parser("set-owner", help="set the Discord user ID that owns this agent")
     owner.add_argument("id")
+    more = sub.add_parser("accounts", help="your other Discord accounts, with the same full access")
+    more.add_argument("action", nargs="?", default="list", choices=["list", "add", "remove"])
+    more.add_argument("id", nargs="?", default="")
     sub.add_parser("discord-invite", help="print the link that invites the bot with the permissions it needs")
     billing = sub.add_parser("api-billing", help="Anthropic API billing, which is off unless you enable it")
     billing.add_argument("action", choices=["status", "enable", "disable"])
@@ -160,6 +163,17 @@ def _dispatch(args) -> int | None:
             cfg.configure({"access.owner_id": int(args.id)}, "cli")
             db.audit("cli", "config.change", "access.owner_id")
             print(f"Owner set to {args.id}.")
+        elif args.command == "accounts":
+            main, more = int(cfg.get("access.owner_id") or 0), [int(i) for i in cfg.get("access.accounts")]
+            if args.action != "list":
+                if not args.id.isdigit():
+                    raise ValueError("give the numeric user ID, not a name: in Discord, turn on Developer Mode, right-click the account and copy the ID")
+                if int(args.id) == main:
+                    raise ValueError("that is your main account; change it with castellan set-owner")
+                more = [i for i in more if i != int(args.id)] + ([int(args.id)] if args.action == "add" else [])
+                cfg.configure({"access.accounts": more}, "cli")
+                db.audit("cli", "config.change", "access.accounts")
+            print(f"{main or 'none'}  main account, gets the messages\n" + "".join(f"{i}  full access\n" for i in more), end="")
         elif args.command == "discord-invite":
             _invite(cfg)
         elif args.command == "api-billing":

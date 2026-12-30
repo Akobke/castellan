@@ -44,8 +44,7 @@ def test_edits_keep_comments_and_name_their_source(cfg):
     ("tasks/tasks.yaml", "limits:\n  max_turns: 1\n  max_turns: 2\n", "twice"),
     ("tasks/tasks.yaml", "discord:\n  prefix: x\n", "belongs in discord/discord.yaml"),
     ("providers/routing.yaml", "routing:\n  policies:\n    coding: [nope/x]\n", "not a model"),
-    ("security/access-control.yaml", "access:\n  member_tools: [web, host]\n", "'host' is not possible"),
-    ("security/access-control.yaml", "access:\n  member_providers: [claude]\n", "'claude' is not possible"),
+    ("security/access-control.yaml", "access:\n  accounts: [my-ipad]\n", "'my-ipad' is not a Discord ID"),
     ("agent/system-prompt.md", "Hello {{nobody}}", "unknown placeholder"),
     ("agents/developer.yaml", "description: Codes things\ninstructions: Write code\ntools: [root]\n", "unknown tool group"),
     ("agent/instructions.md", "use sk-or-v1-abcdefabcdefabcdef", "credential")])
@@ -119,3 +118,14 @@ def test_locations_are_separate_and_follow_the_environment(monkeypatch, tmp_path
     assert (config, data, logs) == (tmp_path / ".config/castellan", tmp_path / ".local/share/castellan", tmp_path / ".local/state/castellan/logs")
     monkeypatch.setenv("CASTELLAN_CONFIG_DIR", "/etc/castellan")
     assert str(locations()[0]) == "/etc/castellan"
+
+
+def test_settings_of_earlier_versions_do_not_make_a_file_invalid(home):
+    from castellan.config import Config
+
+    cfg = Config(home)
+    cfg.ensure_dirs()
+    (cfg.config_dir / "security/access-control.yaml").write_text(
+        "access:\n  owner_id: 111111111111111111\n  members_enabled: true\n  member_tools: [web]\n  member_daily_requests: 5\n")
+    cfg = Config(home)
+    assert cfg.problems == [] and cfg.get("access.owner_id") == 111111111111111111

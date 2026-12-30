@@ -33,92 +33,47 @@ async def server(app, who, handler, text="x", place="5"):
     return await wait_state(app, task["id"], "completed", "failed", "waiting")
 
 
-async def test_members_get_no_host_owner_or_global_tools(app):
-    offered = {}
+async def test_nobody_but_the_owner_can_start_or_use_anything(app):
+    """Guests of earlier versions still have records. Those give them nothing."""
+    calls = []
+    app.providers["ollama"].handler = app.providers["claude"].handler = lambda req: calls.append(req) or "ok"
+    conv = app.conversations.open("discord", f"5:{ANN.key}", "#general", "channel", ANN.key, guild_id="7")
+    with pytest.raises(Denied):
+        app.receive(conv, "hello", who=ANN)
+    with pytest.raises(Denied):
+        await app.start_task(ANN, "work", conv)
+    left = app.orchestrator.submit("left in the queue by the update", conversation_id=conv["id"], creator=ANN.key)
+    assert (await wait_state(app, left["id"], "completed", "failed", "waiting"))["state"] == "failed" and calls == []
+    assert app.access.groups(ANN, ["host", "web", "memory"]) == [] and not any(app.access.tool(ANN, t) for t in app.registry.tools.values())
+    assert all(app.access.provider(ANN, n) for n in ("claude", "chatgpt", "ollama", "openrouter", "anthropic"))
+    with pytest.raises(ValueError):
+        app.orchestrator.own(BOB, left["id"])
+
+
+async def test_every_listed_account_is_the_owner_and_no_other(app):
+    main, ipad, other = 111111111111111111, 444444444444444444, 222222222222222222
+    app.configure({"access.accounts": [ipad]}, "t")
+    assert app.access.discord(ipad, None) is None  # without a main account nobody is let in
+    app.configure({"access.owner_id": main, "discord.guild_id": 777777777777777777}, "t")
+    for guild in (None, 777777777777777777):
+        assert app.access.discord(main, guild) == app.access.discord(ipad, guild) == OWNER and app.access.discord(other, guild) is None
+    assert app.access.discord(ipad, 5) is None  # another server
+    app.configure({"access.accounts": []}, "t")
+    assert app.access.discord(ipad, None) is None
+
+
+async def test_private_memory_is_used_in_the_server_only_while_it_is_private(app):
+    await app.memory.add("The owner's vault code is tangerine", "fact", trust="owner", scope="owner")
+    await app.memory.add("Ann collects tangerine lamps", "fact", scope=ANN.key)
+    prompts = []
 
     async def model(req):
-        offered["names"] = {t.name for t in req.tools.tools}
-        for name, args in (("shell", {"command": "id"}), ("read_file", {"path": "/etc/hosts"}), ("settings", {}), ("create_channel", {"name": "x"}),
-                           ("schedule", {"operation": "list"}), ("manage_channel", {"action": "delete"})):
-            done = await req.tools.call(name, args)
-            assert not done.ok, name
-        for scope in ("global",):
-            offered["global"] = await req.tools.call("switch_model", {"model": "ollama/m", "scope": scope})
+        prompts.append(str(req.messages) + req.system + (await req.tools.call("recall", {"query": "tangerine"})).text)
         return "ok"
-    done = await server(app, ANN, model)
-    assert done["state"] == "completed", done["error"]
-    assert not offered["names"] & {"shell", "read_file", "write_file", "edit_file", "settings", "create_channel", "manage_channel", "schedule", "browser", "self_update", "activity"}
-    assert {"web_search", "remember", "start_task", "save_file"} <= offered["names"]
-    assert not offered["global"].ok and app.cfg.get("routing.default") == "auto"
-    assert app.db.scalar("SELECT COUNT(*) FROM tool_calls WHERE tool='shell' AND ok=1") == 0
-
-
-async def test_configuration_cannot_widen_what_members_may_do(app):
-    with pytest.raises(ValueError):
-        app.configure({"access.member_tools": ["host"]}, "test")
-    with pytest.raises(ValueError):
-        app.configure({"access.member_providers": ["claude"]}, "test")
-    app.cfg.data["access"]["member_tools"] = ["host", "web"]  # even if it got past validation
-    app.cfg.data["access"]["member_providers"] = ["claude", "ollama"]
-    assert app.access.groups(ANN, ["host", "web", "settings"]) == ["web"]
-    assert "owner" in app.access.provider(ANN, "claude")
-
-
-async def test_members_never_use_the_owners_claude_plan(app):
-    done = await server(app, ANN, lambda req: "hi")
-    assert done["model_used"] == "ollama/m" and app.providers["claude"].calls == []
-    app.providers["ollama"].state = Health(False, "down", "unavailable")
-    app.router._health.clear()
-    done = await server(app, ANN, lambda req: "hi", "again")
-    assert done["state"] == "failed" and app.providers["claude"].calls == []
-
-
-async def test_memory_and_conversations_stay_with_their_person(app):
-    mem = app.memory
-    await mem.add("The owner's vault code is tangerine", "fact", trust="owner", scope="owner")
-    await mem.add("Ann collects tangerine lamps", "fact", scope=ANN.key)
-    await mem.add("The club tangerine day is Friday", "fact", scope="server")
-    prompts = {}
-
-    async def model(req):
-        prompts[req.tools.ctx.who.key] = str(req.messages) + req.system
-        prompts[req.tools.ctx.who.key + "!"] = (await req.tools.call("recall", {"query": "tangerine"})).text
-        return "ok"
-    await server(app, BOB, model, "tell me about tangerine")
-    seen = prompts[BOB.key] + prompts[BOB.key + "!"]
-    assert "Friday" in seen and "vault" not in seen and "Ann collects" not in seen
-    await server(app, OWNER, model, "tell me about tangerine")  # others read the server, so private memory stays out there too
-    seen = prompts["owner"] + prompts["owner!"]
-    assert "Friday" in seen and "vault" not in seen and "Ann collects" not in seen
-    dm = app.receive(app.conversation("discord", "900"), "tell me about tangerine")
-    await wait_state(app, dm["id"], "completed")
-    assert "vault" in prompts["owner!"]
-
-
-async def test_owner_instructions_and_host_details_are_not_shown_to_members(app):
-    app.cfg.save("agent/instructions.md", "Call me Captain.", "test")
-    systems = []
-    await server(app, ANN, lambda req: systems.append(req.system) or "ok")
-    await server(app, OWNER, lambda req: systems.append(req.system) or "ok")
-    assert "Captain" not in systems[0] and str(app.cfg.workspace) not in systems[0]
-
-
-async def test_members_control_only_their_own_tasks_within_limits(app):
-    async def slow(req):
-        await asyncio.sleep(30)
-    app.providers["ollama"].handler = slow
-    app.configure({"access.member_max_tasks": 1}, "test")
-    task = await app.start_task(ANN, "mine", None)
-    for call in (app.orchestrator.own,):
-        with pytest.raises(ValueError):
-            call(BOB, task["id"])
-    assert app.orchestrator.own(ANN, task["id"], control=True)
-    with pytest.raises(Denied, match="unfinished"):
-        await app.start_task(ANN, "another", None)
-    app.configure({"access.member_daily_requests": 1}, "test")
-    with pytest.raises(Denied, match="limit"):
-        app.access.check_quota(ANN)
-    app.access.check_quota(BOB)
+    await server(app, OWNER, model, "tell me about tangerine")
+    app.configure({"discord.private_server": False}, "t")
+    await server(app, OWNER, model, "tell me about tangerine", "6")
+    assert "vault" in prompts[0] and "vault" not in prompts[1] and "Ann collects" not in str(prompts)
 
 
 async def test_member_files_stay_in_their_folder(app, tmp_path):
@@ -175,7 +130,7 @@ async def test_scopes_do_not_touch_the_global_default_and_can_expire(app):
     assert chain[0]["value"] == "ollama/m" and app.cfg.get("routing.default") == "auto"
     app.db.execute("UPDATE overrides SET expires=1")
     assert app.overrides.get("routing.default", conversation=conv) == "auto"
-    with pytest.raises(Denied):
+    with pytest.raises(ValueError):
         app.set_model("ollama/m", "t", ANN, "global")
     with pytest.raises(ValueError, match="for the owner only"):
         app.set_model("claude/default", "t", ANN, f"conversation:{conv['id']}")
