@@ -4,13 +4,14 @@ from __future__ import annotations
 import asyncio
 import base64
 import mimetypes
+import json
 import os
 import signal
 import sys
 import time
 from pathlib import Path
 
-from . import __version__, log
+from . import __version__, log, verify
 from .access import OWNER, Access, Principal, from_key
 from .approvals import Approvals
 from .browser import Browser
@@ -387,6 +388,7 @@ class App:
             self._spawn(self._upkeep(), "upkeep")
             self._spawn(self.discord.run(), "discord")
             self._spawn(self._healthy_later(), "healthy")
+            self._spawn(self._pulse(), "pulse")
 
     async def _upkeep(self) -> None:
         """Conversation records, digests, reminders and expired approvals, once a minute."""
@@ -399,6 +401,18 @@ class App:
                         await done
                 except Exception:
                     logger.exception("upkeep step failed")
+
+    async def _pulse(self) -> None:
+        """Write down what runs and whether Discord is connected, for `castellan verify`. Only when it changed."""
+        file, written, commit = self.cfg.dir("run") / "status.json", "", await asyncio.to_thread(verify.commit)
+        while True:
+            state = json.dumps({"pid": os.getpid(), "started": self.started, "commit": commit, "discord": self.discord.state, "discord_connected": self.discord.connected()})
+            if state != written:
+                part = file.with_suffix(".part")
+                part.write_text(state)
+                os.replace(part, file)
+                written = state
+            await asyncio.sleep(1)
 
     async def _healthy_later(self) -> None:
         await asyncio.sleep(60)

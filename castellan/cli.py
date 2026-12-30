@@ -73,11 +73,17 @@ def main(argv: list[str] | None = None) -> None:
     tasks.add_argument("--state", default="")
     back = sub.add_parser("backup", help="write a backup archive")
     back.add_argument("--with-secrets", action="store_true")
+    back.add_argument("--verify", action="store_true", help="read the archive back, check it, and say what it does not contain")
     back.add_argument("--with-artifacts", action="store_true", help="include generated and uploaded files")
     rest = sub.add_parser("restore", help="restore a backup archive (service must be stopped)")
     rest.add_argument("archive", type=Path)
     exp = sub.add_parser("export", help="write all data as JSON")
     exp.add_argument("file", type=Path)
+    test = sub.add_parser("verify", help="check database, service, Discord and a test chat; costs and posts nothing")
+    test.add_argument("--stage", choices=["code", "stopped", "all"], default="all", help="code: only the test chat; stopped: everything that needs no running agent")
+    test.add_argument("--wait", type=float, default=0, help="seconds to wait for the service and Discord")
+    test.add_argument("--discord-optional", action="store_true", help="a missing Discord connection is only a warning")
+    test.add_argument("--was-connected", action="store_true", help="only say whether Discord is connected: yes, no or unknown")
     update = sub.add_parser("self-update", help="manage a proposed self-update")
     update.add_argument("action", choices=["status", "apply", "rollback", "prepare"], help="prepare is used by update.sh")
     unit = sub.add_parser("service-file", help="print the service definition that install.sh installs")
@@ -103,6 +109,15 @@ def _dispatch(args) -> int | None:
         from . import doctor
 
         return doctor.run(Config(), args.json)
+    if args.command == "verify":  # before _open, which would already migrate the database
+        from . import verify
+
+        cfg = Config()
+        if args.was_connected:
+            state = verify.pulse(cfg)
+            print("unknown" if state is None else "yes" if state["discord_connected"] else "no")
+            return None
+        return verify.run(cfg, args.stage, args.wait, args.discord_optional)
     if args.command == "service-file":
         from . import service
 
@@ -158,7 +173,11 @@ def _dispatch(args) -> int | None:
         elif args.command == "backup":
             from . import backup
 
-            print(backup.create(cfg, args.with_secrets, include_artifacts=args.with_artifacts))
+            archive = backup.create(cfg, args.with_secrets, include_artifacts=args.with_artifacts)
+            print(archive)
+            if args.verify:
+                print(f"Read back and checked: {backup.verify(cfg, archive)}.")
+                print(f"Not in the backup: {', '.join(backup.left_out(cfg, archive)) or 'nothing from the data folder'}. Also not: the sign-ins of Claude Code and Codex.")
         elif args.command == "export":
             from . import backup
 
@@ -172,6 +191,8 @@ def _dispatch(args) -> int | None:
             if args.action == "status":
                 print(json.dumps(dev.status(), indent=2))
             elif args.action == "prepare":
+                if _running(cfg):  # a copy made now would miss what arrives until it stops
+                    raise RuntimeError("the agent is still running; stop it first")
                 previous, commit = (asyncio.run(dev._git("rev-parse", ref)) for ref in ("HEAD", "@{upstream}"))
                 dev.prepare(previous, commit)
                 db.set_setting("self_update.previous", previous)

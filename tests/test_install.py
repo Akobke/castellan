@@ -131,14 +131,14 @@ def test_update_keeps_everything_and_undoes_a_broken_version(place):
     publish("README.md" if (target / "README.md").exists() else ".env.example", "new text\n", "harmless change")
     before = head()
     done = run(target / "update.sh", "--yes", env=env)
-    assert "harmless change" in done.stdout and "Updated" in done.stdout and head() != before
+    assert "harmless change" in done.stdout and "Result: updated" in done.stdout and head() != before
     assert len(list((home / ".local/share/castellan/backups").glob("*.tar.gz"))) == 1
     kept()
 
     good = head()
     publish("castellan/config.py", "raise SystemExit('broken release')\n", "broken")
     done = run(target / "update.sh", "--yes", env=env, ok=False)
-    assert done.returncode == 1 and "was undone" in done.stdout and head() == good, done.stdout
+    assert done.returncode == 1 and "was undone" in done.stdout and "cannot answer a test message" in done.stdout and head() == good, done.stdout
     kept()
 
     (target / "pyproject.toml").write_text("changed by hand")

@@ -14,7 +14,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import log
+from . import log, verify
 from .db import new_id
 from .tools.host import child_env
 
@@ -94,9 +94,12 @@ class SelfDev:
         source, dest = sqlite3.connect(self.cfg.db_path), sqlite3.connect(copy)
         with dest:
             source.backup(dest)
+        state = dest.execute("PRAGMA integrity_check").fetchone()[0]
         source.close()
         dest.close()
         copy.chmod(0o600)
+        if state != "ok":
+            raise RuntimeError(f"the database is damaged, so nothing is updated: {state}")
         settings_copy = self.cfg.home / "run" / "pre-update-config"
         shutil.rmtree(settings_copy, ignore_errors=True)
         shutil.copytree(self.cfg.config_dir, settings_copy)
@@ -104,7 +107,7 @@ class SelfDev:
         shutil.copy(self.source / "scripts" / "bootguard.py", self.cfg.home / "run" / "bootguard.py")
         self.state_file.write_text(json.dumps({"state": "pending", "attempts": 0, "source": str(self.source), "previous": previous,
                                                "commit": commit, "db": str(self.cfg.db_path), "db_copy": str(copy),
-                                               "config": str(self.cfg.config_dir), "config_copy": str(settings_copy)}))
+                                               "config": str(self.cfg.config_dir), "config_copy": str(settings_copy), "counts": verify.counts(copy)}))
 
     async def apply(self, actor: str) -> str:
         """Install the proposal. The caller restarts the service."""
@@ -155,7 +158,8 @@ class SelfDev:
             self.app.notify(f"Update {state['commit'][:10]} is running.", title="Self-update", event="self_update")
         elif state["state"] == "rolled_back":
             self.state_file.write_text(json.dumps({**state, "state": "reported"}))
-            self.app.notify(f"Update {state['commit'][:10]} did not start and was rolled back.", title="Self-update", event="self_update")
+            self.app.notify("\n".join([f"Update {state['commit'][:10]} {state.get('reason', 'did not start')} and was rolled back.", *state.get("report", [])]),
+                            title="Self-update", event="self_update")
 
     def status(self) -> dict:
         return {"proposal": self.db.setting("self_update.proposal"), "previous": self.db.setting("self_update.previous"),

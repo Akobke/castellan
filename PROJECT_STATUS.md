@@ -17,7 +17,7 @@
 | Dashboard | Every page looked at in a browser on desktop width, partly with example data, and measured for overflow at phone width; file editor tried with a wrong and a right change |
 | Installer on macOS | Real run in a separate home folder, without the launchd service |
 | Linux: tests, installer as a normal user and as root, systemd service, restart after a crash, uninstall, web browser tool with a real Chromium | GitHub Actions on Ubuntu 22.04 and 24.04, Python 3.11 and 3.13, 30 December 2026 |
-| Update, undoing a broken update, uninstall | Automated tests with a real Git repository in a temporary folder |
+| Update, undoing a broken update, uninstall | Automated tests with a real Git repository in a temporary folder and a running agent; systemd is played by a script, Discord is not connected |
 
 ## Not checked
 

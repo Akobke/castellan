@@ -32,6 +32,7 @@ One Python process (asyncio) with a SQLite database. No broker, no container, no
 | `surface.py`, `discord_workspace.py`, `discord_bot.py`, `discord_commands.py` | The interface that places are created through, and its Discord implementation |
 | `notify.py` | Routes, severity, quiet hours, digest, outbox |
 | `heartbeat.py`, `scheduler.py` | Checks without a model, standing instructions, cron and one-time jobs, upkeep |
+| `verify.py` | Checks after an update, including a test message in a temporary home with a stand-in model |
 | `selfdev.py`, `scripts/bootguard.py` | Self-updates in a worktree, tests, approval, rollback |
 | `web/` | API and the built dashboard |
 
@@ -60,4 +61,4 @@ Backups are consistent copies made while running. They contain configuration, da
 | Channel deleted | Records stay; messages go to the owner directly |
 | Crash or reboot | The service manager restarts; tasks go back into the queue; five times at most |
 | Invalid configuration | The last working version stays |
-| Bad update | After three failed starts, code, database and configuration go back |
+| Bad update | `update.sh` runs `castellan verify` before and after the restart; a failed check or three failed starts undo code, database and configuration. The database is replaced only if the update changed its layout, damaged it or lost rows; newer rows are carried over and the replaced file stays |

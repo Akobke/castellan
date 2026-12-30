@@ -3,7 +3,8 @@
 #
 #   ./install.sh              install, or repair an installation
 #   ./install.sh --check      say what is present and what is missing; changes nothing
-#   ./install.sh --update     back up, update, check, restart; goes back by itself if the new version does not start
+#   ./install.sh --update     back up, update, restart, check; goes back by itself if anything fails
+#   ./install.sh --rollback   undo the last update; messages, memories and settings stay
 #   ./install.sh --uninstall  remove the service and the program environment; keeps your configuration and data
 #
 # Options: --yes (no questions), --no-service, --no-browser, --no-claude, --purge (with --uninstall: also delete all data)
@@ -15,15 +16,15 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 os="$(uname -s)"
 label="com.castellan.agent"
 plist="$HOME/Library/LaunchAgents/$label.plist"
-unit="/etc/systemd/system/castellan.service"
+unit="${CASTELLAN_UNIT:-/etc/systemd/system/castellan.service}"  # the variable is for tests
 command_link="$HOME/.local/bin/castellan"
 action=install_castellan; yes=""; service=1; browser=1; claude=1; purge=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --check) action=check ;; --update) action=update ;; --uninstall) action=uninstall ;;
+    --check) action=check ;; --update) action=update ;; --rollback) action=rollback ;; --uninstall) action=uninstall ;;
     --yes|-y) yes=1 ;; --no-service) service="" ;; --no-browser) browser="" ;; --no-claude) claude="" ;; --purge) purge=1 ;;
-    --help|-h) sed -n '2,10p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --help|-h) sed -n '2,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
   shift
@@ -236,35 +237,109 @@ install_castellan() {
   note "Configuration:  castellan config status"
 }
 
-update() {
+# Updating. Order matters: nothing changes before the backup was read back, and the copy for a rollback is made while the agent is stopped,
+# so that every message is in it. CASTELLAN_UPDATE_WAIT is the time a new version gets to answer, in seconds.
+patience="${CASTELLAN_UPDATE_WAIT:-90}"
+release_of() { printf '%s (%s)' "$(git show "$1:castellan/__init__.py" 2>/dev/null | sed -n 's/^__version__ = "\(.*\)"/\1/p')" "$(git rev-parse --short "$1")"; }
+indent() { sed 's/^/  /'; }
+
+updatable() {
   [ -x "$python" ] || die "Castellan is not installed here. Run ./install.sh"
   [ -d "$root/.git" ] || die "this folder is not a Git checkout, so it cannot be updated"
   cd "$root"
   [ -z "$(git status --porcelain --untracked-files=no)" ] || die "this folder has uncommitted changes; commit or discard them first"
+}
+
+install_new() { # commit; says what went wrong in $failure
+  failure="the new files could not be installed"; git merge -q --ff-only "$1" || return 1
+  failure="the new dependencies could not be installed"; git diff --quiet "$previous" HEAD -- pyproject.toml || dependencies || return 1
+  failure="the new version cannot answer a test message"; castellan verify --stage code | indent || return 1
+  failure="your configuration does not fit the new version"; castellan config validate | indent || return 1
+  failure="the data could not be prepared"; castellan init >/dev/null || return 1
+  if service_installed && [ -n "$service" ]; then
+    failure="the new version does not start"; service_start || return 1
+    wait_ready "$patience" || return 1
+    [ "$(git rev-parse HEAD)" = "$1" ] || return 1  # it failed three times and was undone before we looked
+    failure="the new version runs but failed its checks"
+    castellan verify --wait "$patience" ${optional:+"$optional"} | indent || return 1
+  else
+    failure="the new version failed its checks"; castellan verify --stage stopped | indent || return 1
+  fi
+}
+
+go_back() { # why
+  trap '' INT TERM HUP  # finish this in any case
+  say "Going back to $old"
+  note "Reason: $1"
+  service_stop || true
+  if ! "$python" "$data/run/bootguard.py" --now | sed '/^rolled_back$/d' | indent; then
+    die "going back did not work by itself. Nothing was deleted. Your data from before the update is in
+  $data/run/pre-update.db, $data/run/pre-update-config and $backup
+To go back by hand: cd \"$root\" && git reset --hard $previous && castellan restore \"$backup\", then start the service."
+  fi
+  git diff --quiet "$target" HEAD -- pyproject.toml || dependencies
+  service_start
+  if service_installed && [ -n "$service" ]; then
+    if wait_ready "$patience"; then note "$old is running again."; else note "$old does not answer yet. Look at: castellan doctor"; fi
+  fi
+  say "Result: NOT updated"
+  note "Version:  $old"
+  note "Refused:  $new"
+  note "Backup:   $backup"
+  die "the update did not work and was undone."
+}
+
+update() {
+  updatable
   git rev-parse '@{upstream}' >/dev/null 2>&1 || die "branch $(git branch --show-current) follows no remote branch"
   git fetch -q
-  local previous; previous="$(git rev-parse HEAD)"
-  if [ "$previous" = "$(git rev-parse '@{upstream}')" ]; then say "Castellan is up to date."; return 0; fi
-  git merge-base --is-ancestor HEAD '@{upstream}' || die "this installation has its own commits (perhaps a self-update). Merge them with $(git rev-parse --abbrev-ref '@{upstream}') yourself, then restart the service."
-  say "New in this update"; git --no-pager log --oneline 'HEAD..@{upstream}' | sed 's/^/  /'
+  local previous target old new backup saved optional="" failure=""
+  previous="$(git rev-parse HEAD)"; target="$(git rev-parse '@{upstream}')"
+  if [ "$previous" = "$target" ]; then say "Castellan is up to date: $(release_of HEAD)"; return 0; fi
+  git merge-base --is-ancestor HEAD "$target" || die "this installation has its own commits (perhaps a self-update). Merge them with $(git rev-parse --abbrev-ref '@{upstream}') yourself, then restart the service."
+  old="$(release_of "$previous")"; new="$(release_of "$target")"
+  say "New in this update"; git --no-pager log --oneline "HEAD..$target" | indent
   ask "Install it? The agent stops for a moment and continues its tasks afterwards." y || return 0
-  say "Backing up"; castellan backup | sed 's/^/  /'
-  castellan self-update prepare >/dev/null
-  say "Updating"
+
+  say "1. Backup"
+  saved="$(castellan backup --verify)" || die "the backup failed or could not be read back. Nothing was changed."
+  backup="${saved%%$'\n'*}"
+  printf '%s\n' "$saved" | indent
+  note "The update does not touch what is missing from it."
+  if [ "$(castellan verify --was-connected 2>/dev/null)" = no ]; then optional=--discord-optional; fi  # an outage there is not the update's fault
+
+  say "2. Stopping the agent"
+  trap 'service_start; die "interrupted. Nothing was changed."' INT TERM HUP
   service_stop
-  if git merge -q --ff-only '@{upstream}' && { git diff --quiet "$previous" HEAD -- pyproject.toml || dependencies; } \
-     && castellan config validate | sed 's/^/  /' && castellan init >/dev/null; then
-    service_start
-    if ! service_installed || [ -z "$service" ]; then note "Updated. Restart the agent to use the new version."; return 0; fi
-    if wait_ready 90; then note "Updated to $(git rev-parse --short HEAD) and running."; return 0; fi
-    note "The new version does not answer."
-    service_stop
-  fi
-  say "Going back to the previous version"
-  "$python" "$data/run/bootguard.py" --now
-  git diff --quiet "$(git rev-parse '@{upstream}')" HEAD -- pyproject.toml || dependencies
+  if ! castellan self-update prepare | indent; then service_start; die "the copy for going back could not be made. Nothing was changed."; fi
+
+  say "3. Installing and checking"
+  trap 'go_back "it was interrupted"' INT TERM HUP
+  install_new "$target" || go_back "$failure"
+  trap - INT TERM HUP
+
+  say "Result: updated"
+  note "Before:   $old"
+  note "Now:      $new"
+  note "Backup:   $backup"
+  note "Go back:  cd \"$root\" && ./update.sh --rollback"
+  if ! service_installed || [ -z "$service" ]; then note "No service is installed. Start the agent to use the new version."; fi
+}
+
+rollback() {
+  updatable
+  local current; current="$(git rev-parse HEAD)"
+  "$python" "$root/scripts/bootguard.py" --check >/dev/null || die "there is no update to undo"
+  ask "Undo the last update? Messages, memories and settings stay." y || return 0
+  service_stop
+  if curl -fsS -m 3 "http://127.0.0.1:$(port)/api/session" >/dev/null 2>&1; then die "the agent is still running; stop it first"; fi
+  if ! "$python" "$root/scripts/bootguard.py" --rollback | sed '/^rolled_back$/d' | indent; then service_start; die "the update could not be undone"; fi
+  git diff --quiet "$current" HEAD -- pyproject.toml || dependencies
   service_start
-  die "the update did not work and was undone. Your configuration and data are unchanged."
+  if service_installed && [ -n "$service" ] && ! wait_ready "$patience"; then die "$(release_of HEAD) does not answer. Look at: castellan doctor"; fi
+  say "Result: undone"
+  note "Before:   $(release_of "$current")"
+  note "Now:      $(release_of HEAD)"
 }
 
 uninstall() {

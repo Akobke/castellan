@@ -8,6 +8,7 @@ import sqlite3
 import tarfile
 import tempfile
 import time
+import zlib
 from pathlib import Path
 
 from .config import CONFIG_MIGRATIONS, CONFIG_VERSION, ConfigError
@@ -40,6 +41,48 @@ def create(cfg, include_secrets: bool = False, target: Path | None = None, inclu
         dest.close()
         names = [*FOLDERS, *(["artifacts"] if include_artifacts else []), *([SECRETS] if include_secrets else [])]
         return _archive(target, [(copy, "castellan.db"), (cfg.config_dir, "config"), *((cfg.home / n, n) for n in names)])
+
+
+def verify(cfg, archive: Path) -> str:
+    """Read the whole archive back and compare its database with the live one. Raises ValueError when it could not be restored."""
+    from .verify import counts
+
+    with tempfile.TemporaryDirectory(dir=cfg.dir("run")) as tmp:
+        try:
+            with tarfile.open(archive) as tar:
+                names = set()
+                for member in tar:  # reading every file also checks the compressed stream
+                    names.add(member.name)
+                    if member.isfile() and (handle := tar.extractfile(member)):
+                        if member.name == "castellan.db":
+                            with open(Path(tmp) / "castellan.db", "wb") as out:
+                                shutil.copyfileobj(handle, out)
+                        else:
+                            while handle.read(1 << 20):
+                                pass
+        except (tarfile.TarError, OSError, EOFError, zlib.error) as exc:
+            raise ValueError(f"the backup cannot be read back: {exc}") from exc
+        if "castellan.db" not in names or "config/VERSION" not in names:
+            raise ValueError("the backup is incomplete: the database or the configuration is missing")
+        copy = Path(tmp) / "castellan.db"
+        try:
+            conn = sqlite3.connect(copy)
+            state = conn.execute("PRAGMA integrity_check").fetchone()[0]
+            conn.close()
+            saved, live = counts(copy), counts(cfg.db_path)
+        except sqlite3.Error as exc:
+            raise ValueError(f"the backup's database cannot be read: {exc}") from exc
+        if state != "ok" or any(saved[t] < 0.99 * live[t] - 50 for t in saved):  # a few messages may arrive while it is written
+            raise ValueError(f"the backup's database is not complete (integrity: {state})")
+    return ", ".join(f"{n} {t}" for t, n in saved.items())
+
+
+def left_out(cfg, archive: Path) -> list[str]:
+    """What the data folder holds and this archive does not."""
+    with tarfile.open(archive) as tar:
+        inside = {n.split("/")[0] for n in tar.getnames()}
+    ignore = {"run", "backups", *(cfg.db_path.name + s for s in ("", "-wal", "-shm"))}
+    return sorted(p.name + ("/" if p.is_dir() else "") for p in cfg.home.iterdir() if p.name not in inside | ignore)
 
 
 def prune(cfg, keep: int) -> None:
