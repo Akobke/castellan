@@ -87,17 +87,9 @@ class SelfDev:
                                    {"commit": head}, "agent")
         return "Proposed. The owner has to approve it before it is installed."
 
-    async def apply(self, actor: str) -> str:
-        """Install the proposal. The caller restarts the service."""
-        proposal = self.db.setting("self_update.proposal")
-        if not proposal:
-            raise ValueError("there is no proposal to apply")
-        if await self._git("status", "--porcelain", "--untracked-files=no"):
-            raise ValueError("the installation has uncommitted changes; commit or discard them first")
-        previous = await self._git("rev-parse", "HEAD")
-        code, _ = await self._cmd("git", "merge-base", "--is-ancestor", previous, proposal["commit"])
-        if code:
-            raise ValueError("the installation changed since this was proposed; start again from the current version")
+    def prepare(self, previous: str, commit: str) -> None:
+        """Save what a rollback needs and arm the guard that runs before every start."""
+        self.cfg.dir("run")
         copy = self.cfg.home / "run" / "pre-update.db"
         source, dest = sqlite3.connect(self.cfg.db_path), sqlite3.connect(copy)
         with dest:
@@ -110,10 +102,23 @@ class SelfDev:
         shutil.copytree(self.cfg.config_dir, settings_copy)
         # The guard must come from the version that works now, not from the update it guards.
         shutil.copy(self.source / "scripts" / "bootguard.py", self.cfg.home / "run" / "bootguard.py")
-        changed = await self._git("diff", "--name-only", f"{previous}..{proposal['commit']}")
         self.state_file.write_text(json.dumps({"state": "pending", "attempts": 0, "source": str(self.source), "previous": previous,
-                                               "commit": proposal["commit"], "db": str(self.cfg.db_path), "db_copy": str(copy),
+                                               "commit": commit, "db": str(self.cfg.db_path), "db_copy": str(copy),
                                                "config": str(self.cfg.config_dir), "config_copy": str(settings_copy)}))
+
+    async def apply(self, actor: str) -> str:
+        """Install the proposal. The caller restarts the service."""
+        proposal = self.db.setting("self_update.proposal")
+        if not proposal:
+            raise ValueError("there is no proposal to apply")
+        if await self._git("status", "--porcelain", "--untracked-files=no"):
+            raise ValueError("the installation has uncommitted changes; commit or discard them first")
+        previous = await self._git("rev-parse", "HEAD")
+        code, _ = await self._cmd("git", "merge-base", "--is-ancestor", previous, proposal["commit"])
+        if code:
+            raise ValueError("the installation changed since this was proposed; start again from the current version")
+        changed = await self._git("diff", "--name-only", f"{previous}..{proposal['commit']}")
+        self.prepare(previous, proposal["commit"])
         await self._git("merge", "--ff-only", proposal["commit"])
         if "pyproject.toml" in changed.splitlines():
             code, out = await self._cmd(sys.executable, "-m", "pip", "install", "-q", "-e", str(self.source))

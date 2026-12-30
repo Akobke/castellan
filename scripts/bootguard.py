@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 
-def main(home: Path) -> str:
+def main(home: Path, now: bool = False) -> str:
     file = home / "run" / "update.json"
     if not file.exists():
         return "no update pending"
@@ -18,7 +18,7 @@ def main(home: Path) -> str:
     if state["state"] != "pending":
         return state["state"]
     state["attempts"] += 1
-    if state["attempts"] > 3:
+    if now or state["attempts"] > 3:
         subprocess.run(["git", "reset", "--hard", state["previous"]], cwd=state["source"], check=True, stdout=subprocess.DEVNULL)
         db, copy = Path(state["db"]), Path(state["db_copy"])
         if db.exists() and copy.exists() and version(db) != version(copy):
@@ -60,6 +60,6 @@ def version(path: Path) -> int:
 
 if __name__ == "__main__":
     try:
-        print("bootguard:", main(data_dir()), file=sys.stderr)
+        print("bootguard:", main(data_dir(), "--now" in sys.argv), file=sys.stderr)
     except Exception as exc:  # never block the start
         print("bootguard failed:", exc, file=sys.stderr)

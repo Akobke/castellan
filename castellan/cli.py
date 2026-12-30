@@ -79,7 +79,9 @@ def main(argv: list[str] | None = None) -> None:
     exp = sub.add_parser("export", help="write all data as JSON")
     exp.add_argument("file", type=Path)
     update = sub.add_parser("self-update", help="manage a proposed self-update")
-    update.add_argument("action", choices=["status", "apply", "rollback"])
+    update.add_argument("action", choices=["status", "apply", "rollback", "prepare"], help="prepare is used by update.sh")
+    unit = sub.add_parser("service-file", help="print the service definition that install.sh installs")
+    unit.add_argument("kind", choices=["systemd", "launchd"])
     args = parser.parse_args(argv)
 
     try:
@@ -98,6 +100,11 @@ def _dispatch(args) -> int | None:
         from . import doctor
 
         return doctor.run(Config(), args.json)
+    if args.command == "service-file":
+        from . import service
+
+        print(service.systemd() if args.kind == "systemd" else service.launchd(logs=str(Config().log_dir)), end="")
+        return None
     if args.command == "restore":
         from . import backup
 
@@ -161,6 +168,12 @@ def _dispatch(args) -> int | None:
             dev = App(cfg, db).selfdev
             if args.action == "status":
                 print(json.dumps(dev.status(), indent=2))
+            elif args.action == "prepare":
+                previous, commit = (asyncio.run(dev._git("rev-parse", ref)) for ref in ("HEAD", "@{upstream}"))
+                dev.prepare(previous, commit)
+                db.set_setting("self_update.previous", previous)
+                db.audit("cli", "update.prepare", f"{previous[:10]} -> {commit[:10]}")
+                print("Ready to update.")
             else:
                 print(asyncio.run(getattr(dev, args.action)("cli")))
                 print("Restart the service to activate it.")

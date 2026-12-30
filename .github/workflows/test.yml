@@ -1,0 +1,74 @@
+name: tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: Also test on macOS
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  suite:
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.13"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ matrix.python }}", cache: pip, cache-dependency-path: pyproject.toml }
+      - run: pip install -q -e ".[dev]"
+      - run: python -m pytest -q -n 4
+
+  # A real machine with systemd: install, use, restart, update path, remove. No accounts and no paid services are involved.
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ (github.event_name == 'workflow_dispatch' && inputs.macos) && fromJSON('["ubuntu-22.04","ubuntu-24.04","macos-15"]') || fromJSON('["ubuntu-22.04","ubuntu-24.04"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check before installing
+        run: "./install.sh --check && exit 1 || true"
+      - name: Install without questions
+        run: ./install.sh --yes --no-claude
+      - name: Set a password and look at the service
+        run: |
+          printf 'a-password-for-ci\n' | ~/.local/bin/castellan set-password --stdin
+          curl -fsS http://127.0.0.1:8787/api/session
+          ~/.local/bin/castellan doctor || true
+      - name: The service comes back after it is killed
+        run: |
+          before=$(pgrep -f "castellan serve" | head -1)
+          kill -9 "$before"
+          for i in $(seq 40); do sleep 1; now=$(pgrep -f "castellan serve" | head -1 || true); [ -n "$now" ] && [ "$now" != "$before" ] && curl -fsS http://127.0.0.1:8787/api/session && exit 0; done
+          exit 1
+      - name: Browser works
+        run: .venv/bin/python -m pytest -q -rs tests/test_browser.py | tee /dev/stderr | grep "2 passed"
+      - name: Repairing an installation keeps the configuration
+        run: |
+          ~/.local/bin/castellan config set agent.name Beacon
+          ./install.sh --yes --no-claude --no-browser
+          ~/.local/bin/castellan config get agent.name | grep Beacon
+      - name: Remove it and keep the data
+        run: |
+          ./uninstall.sh --yes
+          test -f ~/.local/share/castellan/castellan.db
+          grep -r Beacon ~/.config/castellan/agent/preferences.yaml
+          ! curl -fsS -m 3 http://127.0.0.1:8787/api/session
+      - name: Logs
+        if: failure()
+        run: |
+          sudo journalctl -u castellan --no-pager -n 80 || true
+          tail -n 60 ~/.local/state/castellan/logs/* || true

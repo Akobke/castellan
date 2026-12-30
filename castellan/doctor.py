@@ -58,6 +58,7 @@ async def checks(cfg: Config) -> list[tuple[str, str, str]]:
             add("Database", FAIL, str(exc))
     else:
         add("Database", FAIL, "not initialized (run castellan init)")
+        return out  # checking the providers would already create folders
 
     providers = build(cfg, db)
     claude = providers["claude"]
