@@ -10,6 +10,8 @@ set -euo pipefail
 die() { printf '\nerror: %s\n' "$*" >&2; exit 1; }
 as_root() { if [ "$(id -u)" = 0 ]; then "$@"; elif command -v sudo >/dev/null 2>&1; then sudo "$@"; else die "Git is missing and there is no sudo to install it. Install Git, then run this again."; fi; }
 
+service_installed() { [ -f /etc/systemd/system/castellan.service ] || [ -f "$HOME/Library/LaunchAgents/com.castellan.agent.plist" ]; }
+
 need_git() {
   if git --version >/dev/null 2>&1; then return 0; fi
   echo "Installing Git"
@@ -25,11 +27,11 @@ main() { # a function, so that a download that breaks off runs nothing
   case "$(uname -s)" in Linux|Darwin) ;; *) die "Linux and macOS are supported, not $(uname -s)" ;; esac
   need_git
   if [ -d "$dir/.git" ] && [ -f "$dir/castellan/schema.py" ]; then
-    if [ $# = 0 ] && [ "$(readlink "$HOME/.local/bin/castellan" 2>/dev/null)" = "$(cd "$dir" && pwd)/scripts/castellan.sh" ]; then
+    if [ $# = 0 ] && service_installed && [ "$(readlink "$HOME/.local/bin/castellan" 2>/dev/null)" = "$(cd "$dir" && pwd)/scripts/castellan.sh" ]; then
       echo "Castellan is already installed in $dir. Looking for an update."
       set -- --update
     else
-      echo "Using the copy in $dir"
+      echo "Using the copy in $dir and finishing the installation"
       git -C "$dir" pull -q --ff-only || echo "It could not be brought up to date, so it is used as it is."
     fi
   elif [ -e "$dir" ] && [ -n "$(ls -A "$dir" 2>/dev/null)" ]; then

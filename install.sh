@@ -17,7 +17,7 @@ label="com.castellan.agent"
 plist="$HOME/Library/LaunchAgents/$label.plist"
 unit="/etc/systemd/system/castellan.service"
 command_link="$HOME/.local/bin/castellan"
-action=install; yes=""; service=1; browser=1; claude=1; purge=""
+action=install_castellan; yes=""; service=1; browser=1; claude=1; purge=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -40,7 +40,8 @@ ask()  { # question, default (y or n)
   read -r -p "  $1 [$([ "$2" = y ] && echo Y/n || echo y/N)] " answer
   case "${answer:-$2}" in [Yy]*) return 0 ;; *) return 1 ;; esac
 }
-as_root() { if [ "$(id -u)" = 0 ]; then "$@"; elif have sudo; then sudo "$@"; else die "this step needs administrator rights and sudo is missing: $*"; fi; }
+# `command` skips the functions in this file: as root, `as_root install ...` must mean the system's install.
+as_root() { if [ "$(id -u)" = 0 ]; then command "$@"; elif have sudo; then sudo "$@"; else die "this step needs administrator rights and sudo is missing: $*"; fi; }
 castellan() { "$root/scripts/castellan.sh" "$@"; }
 
 find_python() {
@@ -194,7 +195,16 @@ setup_discord() {
   castellan discord-invite || true
 }
 
-install() {
+setup_password() {
+  local tries
+  for tries in 1 2 3; do
+    castellan set-password && return 0
+    if [ $? = 130 ]; then exit 130; fi  # Ctrl+C
+  done
+  note "No password after $tries tries. Set it later with: castellan set-password"
+}
+
+install_castellan() {
   case "$os" in Linux|Darwin) ;; *) die "Linux and macOS are supported, not $os" ;; esac
   if [ "$(id -u)" = 0 ]; then note "Running as root: the agent will have full control of this machine. A normal user with sudo is safer."; ask "Continue as root?" y || exit 1; fi
   say "1. System packages"; install_packages; note "Done."
@@ -212,7 +222,7 @@ install() {
   if [ -n "$claude" ]; then say "5. Claude and ChatGPT"; setup_claude; setup_chatgpt; fi
   say "6. Dashboard password"
   if grep -q '^DASHBOARD_PASSWORD_HASH=' "$data/secrets/castellan.env" 2>/dev/null; then note "Already set."
-  elif interactive; then until castellan set-password; do :; done
+  elif interactive; then setup_password
   else note "Set it with: castellan set-password"; fi
   say "7. Discord"; setup_discord
   say "8. Service"

@@ -86,6 +86,9 @@ def main(argv: list[str] | None = None) -> None:
 
     try:
         sys.exit(_dispatch(args) or 0)
+    except (KeyboardInterrupt, EOFError):
+        print("\nCancelled.", file=sys.stderr)
+        sys.exit(130)
     except (ValueError, RuntimeError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         sys.exit(1)
@@ -124,7 +127,7 @@ def _dispatch(args) -> int | None:
         elif args.command == "set-password":
             from .web.auth import hash_password
 
-            value = sys.stdin.readline().rstrip("\n") if args.stdin else getpass.getpass("New dashboard password: ")
+            value = sys.stdin.readline().rstrip("\n") if args.stdin else getpass.getpass("New dashboard password (at least 10 characters): ")
             if not args.stdin and getpass.getpass("Repeat: ") != value:
                 raise ValueError("the passwords differ")
             cfg.secrets.set("DASHBOARD_PASSWORD_HASH", hash_password(value))

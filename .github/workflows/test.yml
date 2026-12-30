@@ -67,6 +67,12 @@ jobs:
           test -f ~/.local/share/castellan/castellan.db
           grep -r Beacon ~/.config/castellan/agent/preferences.yaml
           ! curl -fsS -m 3 http://127.0.0.1:8787/api/session
+      - name: Install as root with the published command's script
+        run: |
+          sudo -H env CASTELLAN_REPO="$PWD" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*' timeout 400 bash -s -- --yes --no-claude --no-browser < get.sh | tee root.log
+          [ "$(grep -c 'Running as root' root.log)" = 1 ]
+          curl -fsS http://127.0.0.1:8787/api/session
+          sudo grep -q '^User=root' /etc/systemd/system/castellan.service
       - name: Logs
         if: failure()
         run: |

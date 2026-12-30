@@ -12,7 +12,7 @@ Linux (Debian and Ubuntu first; others with systemd should work) or macOS. You n
 curl -fsSL https://raw.githubusercontent.com/Akobke/castellan/main/get.sh | bash
 ```
 
-This downloads the program to `~/castellan` (`CASTELLAN_DIR` changes that) and runs `install.sh` there. Running it again updates it. To read everything first, clone the repository and run `./install.sh` yourself.
+This downloads the program to `~/castellan` (`CASTELLAN_DIR` changes that) and runs `install.sh` there. Running it again updates it, or finishes an installation that was interrupted. To read everything first, clone the repository and run `./install.sh` yourself.
 
 The installer gets a private Python when the system's is too old, sets up the browser, offers to install and sign in to Claude Code and Codex, asks for a dashboard password and Discord, installs the service (systemd or launchd) and checks everything. Run it as the user the agent should be. For root tasks the agent uses `sudo`, so give that user passwordless `sudo` only if it should administer the whole machine.
 

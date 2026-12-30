@@ -54,6 +54,21 @@ def test_scripts_are_valid(script):
         run("shellcheck", "-x", script, cwd=ROOT)
 
 
+def test_root_runs_the_system_command_not_a_function_of_the_same_name():
+    """As root there is no sudo in between. The script once called itself this way, without end."""
+    line = next(ln for ln in (ROOT / "install.sh").read_text().splitlines() if ln.startswith("as_root()"))
+    done = run("bash", "-c", f"id() {{ printf 0; }}; have() {{ :; }}; echo() {{ printf LOOP; }}; {line}\nas_root echo fine")
+    assert done.stdout == "fine\n"
+
+
+def test_a_refused_password_is_asked_three_times_and_ctrl_c_leaves():
+    text = (ROOT / "install.sh").read_text()
+    function = text[text.index("setup_password() {"):text.index("install_castellan() {")]
+    for code, tries in ((1, 3), (130, 1), (0, 1)):
+        done = run("bash", "-c", f"set -euo pipefail; note() {{ :; }}; castellan() {{ printf x; return {code}; }}; {function}\nsetup_password; printf ' done'", ok=False)
+        assert done.stdout == "x" * tries + ("" if code == 130 else " done")
+
+
 def test_service_files_quote_awkward_paths():
     root = Path('/srv/50% off & "more" $HOME')
     unit = service.systemd(root, "ann", "/home/ann")
