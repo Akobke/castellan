@@ -1,4 +1,3 @@
-import { Paperclip, SendHorizontal, Square, X } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { api, useApi, useEvents, when, type Row } from "../api";
 import { Page, Text, useActions } from "../ui";
@@ -45,15 +44,15 @@ export function Chat() {
         <div ref={bottom} />
       </div>
       <form className="composer" onSubmit={(e) => { e.preventDefault(); if (ready) send(); }}>
-        {files.length > 0 && <div className="chips">{files.map((f) => <span key={f.id} className="chip">{f.name}<button type="button" aria-label={`Remove ${f.name}`} onClick={() => setFiles(files.filter((x) => x !== f))}><X size={13} /></button></span>)}</div>}
+        {files.length > 0 && <div className="chips">{files.map((f) => <span key={f.id} className="chip">{f.name}<button type="button" aria-label={`Remove ${f.name}`} onClick={() => setFiles(files.filter((x) => x !== f))}>×</button></span>)}</div>}
         <div className="row">
-          <button type="button" className="icon" aria-label="Attach files" onClick={() => picker.current?.click()}><Paperclip size={18} /></button>
+          <button type="button" className="icon" aria-label="Attach files" onClick={() => picker.current?.click()}>+</button>
           <input type="file" multiple hidden ref={picker} onChange={(e) => { if (e.target.files) upload(e.target.files); e.target.value = ""; }} />
           <textarea aria-label="Message" rows={Math.min(8, text.split("\n").length)} placeholder="Message" value={text} onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (ready) send(); } }}
             onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); upload(e.clipboardData.files); } }} />
-          {busy && !ready ? <button type="button" className="icon" aria-label="Stop" onClick={() => run(() => api(`tasks/${busy}/cancel`, "POST"))}><Square size={16} /></button>
-            : <button className="primary icon" aria-label="Send" disabled={!ready}><SendHorizontal size={18} /></button>}
+          {busy && !ready ? <button type="button" className="icon" aria-label="Stop" onClick={() => run(() => api(`tasks/${busy}/cancel`, "POST"))}>■</button>
+            : <button className="primary icon" aria-label="Send" disabled={!ready}>↵</button>}
         </div>
       </form>
     </div>

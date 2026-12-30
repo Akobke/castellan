@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ago, api, bytes, span, useApi, type Row } from "../api";
+import { Logo } from "../Logo";
 import { Approvals } from "./Approvals";
 import { Empty, Loading, Meter, Page, Problem, Section, State, Status, Text, useActions } from "../ui";
 
@@ -41,6 +42,7 @@ export function Overview() {
   const roots = data.active.filter((t: Row) => !t.parent_id);
   const down = data.providers.filter((p: Row) => !p.ok && p.kind !== "disabled");
   return <Page title="Overview">
+    <Logo />
     <form className="ask" onSubmit={async (e) => {
       e.preventDefault();
       if (await run(() => api("tasks", "POST", { objective: text }), "Task started")) setText("");

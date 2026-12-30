@@ -1,8 +1,7 @@
-import "@fontsource-variable/figtree";
-import { Activity, Bot, BrainCircuit, CalendarClock, Cpu, FolderKanban, LayoutDashboard, ListChecks, LogOut, Menu, MessageSquare, MessagesSquare, ScrollText, Settings as Gear, Sparkles } from "lucide-react";
 import { StrictMode, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { api, connect, connection, disconnect, useEvents, useRoute, type Row } from "./api";
+import { Logo } from "./Logo";
 import { Agents } from "./pages/Agents";
 import { Chat } from "./pages/Chat";
 import { ConversationDetail, Conversations } from "./pages/Conversations";
@@ -20,11 +19,11 @@ import "./style.css";
 import { Field, FeedbackProvider, Problem } from "./ui";
 
 const NAV = [
-  ["", "Overview", LayoutDashboard, Overview], ["chat", "Chat", MessageSquare, Chat], ["tasks", "Tasks", ListChecks, Tasks],
-  ["conversations", "Conversations", MessagesSquare, Conversations], ["projects", "Projects", FolderKanban, Projects],
-  ["agents", "Agents", Bot, Agents], ["schedule", "Schedule", CalendarClock, Schedule], ["models", "Models", Cpu, Models],
-  ["memory", "Memory", BrainCircuit, Memory], ["skills", "Skills", Sparkles, Skills], ["system", "System", Activity, System],
-  ["logs", "Logs", ScrollText, Logs], ["settings", "Settings", Gear, Settings],
+  ["", "Overview", Overview], ["chat", "Chat", Chat], ["tasks", "Tasks", Tasks],
+  ["conversations", "Conversations", Conversations], ["projects", "Projects", Projects],
+  ["agents", "Agents", Agents], ["schedule", "Schedule", Schedule], ["models", "Models", Models],
+  ["memory", "Memory", Memory], ["skills", "Skills", Skills], ["system", "System", System],
+  ["logs", "Logs", Logs], ["settings", "Settings", Settings],
 ] as const;
 
 const DETAIL: Record<string, typeof TaskDetail> = { tasks: TaskDetail, conversations: ConversationDetail, projects: ProjectDetail };
@@ -36,7 +35,7 @@ function Login({ session, onDone }: { session: Row; onDone: () => void }) {
     e.preventDefault();
     try { await api("login", "POST", { password }); onDone(); } catch (x) { setError((x as Error).message); }
   }}>
-    <img src="/icon.svg" alt="" width={56} height={56} /><h1>{session.name}</h1>
+    <Logo /><h1>{session.name}</h1>
     {session.configured ? <>
       <Field label="Password"><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoFocus autoComplete="current-password" /></Field>
       <Problem>{error}</Problem><button className="primary" disabled={!password}>Sign in</button>
@@ -63,14 +62,14 @@ function App() {
   if (!session) return <main className="login"><p>Connecting…</p></main>;
   if (!session.authenticated) return <Login session={session} onDone={refresh} />;
   const page = NAV.find(([path]) => path === (route[0] ?? "")) ?? NAV[0];
-  const Current = page[3], Detail = DETAIL[page[0]];
+  const Current = page[2], Detail = DETAIL[page[0]];
   return <div className="shell">
     <nav className={menu ? "open" : ""} aria-label="Main">
-      <div className="brand"><img src="/icon.svg" alt="" width={30} height={30} /><strong>{session.name}</strong>
-        <button className="icon menu" aria-label="Menu" aria-expanded={menu} onClick={() => setMenu(!menu)}><Menu size={20} /></button></div>
+      <div className="brand"><img src="/icon.svg" alt="" width={22} height={22} /><strong>{session.name}</strong>
+        <button className="icon menu" aria-label="Menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>≡</button></div>
       <div className="links">
-        {NAV.map(([path, label, Icon]) => <a key={path} href={`#/${path}`} aria-current={path === page[0] ? "page" : undefined}><Icon size={18} aria-hidden />{label}</a>)}
-        <button className="signout" onClick={() => api("logout", "POST").then(() => { disconnect(); refresh(); })}><LogOut size={18} aria-hidden />Sign out</button>
+        {NAV.map(([path, label]) => <a key={path} href={`#/${path}`} aria-current={path === page[0] ? "page" : undefined}>{label}</a>)}
+        <button className="signout" onClick={() => api("logout", "POST").then(() => { disconnect(); refresh(); })}>Sign out</button>
       </div>
     </nav>
     <main>{!live && <p className="offline" role="status">Not connected to the agent. Reconnecting…</p>}
