@@ -276,6 +276,7 @@ _ROWS: dict[str, list[tuple]] = {
     ],
     "security/access-control.yaml": [
         ("access.owner_id", 0, "The Discord user ID of your main account. Messages from the agent go there.", {"check": _identifier}),
+        ("access.telegram_id", 0, "The user ID of your Telegram account, the only one that is answered there. Set it with castellan telegram-pair."),
         ("access.accounts", [], "IDs of your other Discord accounts. Each has the same full access as the main one, including this machine, so list only accounts that are yours.", {"check": _ids}),
     ],
     "security/policies.yaml": [
@@ -348,6 +349,10 @@ _ROWS: dict[str, list[tuple]] = {
         ("discord.stream_interval_s", 1.5, "Seconds between edits while an answer is being written.", {"low": 1}),
         ("discord.max_attachment_mb", 25, "Largest attachment that is read.", {"low": 1, "high": 500}),
         ("discord.presence", True, "Show what the agent is doing in its Discord status."),
+    ],
+    "telegram/telegram.yaml": [
+        ("telegram.enabled", True, "Connect to Telegram once a bot token is stored."),
+        ("telegram.stream_interval_s", 1.5, "Seconds between updates while an answer is being written.", {"low": 1}),
     ],
     "discord/workspace.yaml": [
         ("workspace.layout", LAYOUT, "Categories and channels created by /setup. access: owner hides a channel from everyone but your accounts. Existing channels are never duplicated.",

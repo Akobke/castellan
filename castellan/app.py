@@ -392,12 +392,14 @@ class App:
         self._spawn(self.mcp_client.loop(), "MCP servers")
         if interfaces:
             from .discord_bot import DiscordBot
+            from .telegram_bot import TelegramBot
             from .web.api import serve as serve_dashboard
 
             self._spawn(self.scheduler.loop(), "scheduler")
             self._spawn(self.heartbeat.loop(), "heartbeat")
             self._spawn(serve_dashboard(self), "dashboard")
             self.surfaces.add(DiscordBot(self))
+            self.surfaces.add(TelegramBot(self))
             self._spawn(self._upkeep(), "upkeep")
             for surface in self.surfaces:
                 self._spawn(surface.run(), surface.name)

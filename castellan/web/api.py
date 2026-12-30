@@ -561,7 +561,7 @@ def create_api(app) -> FastAPI:
             sessions.revoke_all()
             response.set_cookie(COOKIE, sessions.create(request.client.host if request.client else ""), httponly=True, samesite="strict",
                                 secure=request.url.scheme == "https", path="/")
-        elif name in ("DISCORD_TOKEN", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY") or SECRET_NAME.fullmatch(name):
+        elif name in ("DISCORD_TOKEN", "TELEGRAM_TOKEN", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY") or SECRET_NAME.fullmatch(name):
             log.register_secrets([value.strip()])
             cfg.secrets.set(name, value.strip())
             app.secrets_changed()

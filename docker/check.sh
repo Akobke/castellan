@@ -131,7 +131,7 @@ inside sh -c 'grep -q signed-in ~/.claude.json && [ "$(claude)" = 1.0 ]'
 
 say "a database from an older version is backed up before it is upgraded"
 compose stop
-sql "DROP TABLE mcp_tools; PRAGMA user_version=3"
+sql "DROP TABLE mcp_tools; ALTER TABLE outbox DROP COLUMN sent_id; PRAGMA user_version=3"
 compose up -d --wait --wait-timeout 90 --no-build
 saved=$(inside sh -c 'ls /data/castellan/data/backups/before-upgrade-from-v3-*')
 

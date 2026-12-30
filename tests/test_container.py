@@ -26,7 +26,7 @@ def older(home) -> Config:
     cfg.ensure_dirs()
     db = backup.open_database(cfg)
     db.set_setting("keep", "me")
-    db.conn.executescript(f"DROP TABLE mcp_tools; PRAGMA user_version={len(MIGRATIONS) - 1}")
+    db.conn.executescript("DROP TABLE mcp_tools; ALTER TABLE outbox DROP COLUMN sent_id; PRAGMA user_version=3")
     db.close()
     return cfg
 
@@ -63,7 +63,7 @@ def test_an_upgrade_is_preceded_by_a_backup(home):
     assert list(cfg.dir("backups").glob("before-upgrade-*")) == saved  # nothing to upgrade, no second one; and it is not tidied away
     backup.restore(cfg, saved[0])
     conn = sqlite3.connect(cfg.db_path)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) - 1
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
     conn.close()
 
 
@@ -77,7 +77,7 @@ def test_without_the_backup_nothing_is_upgraded(home, monkeypatch):
     with pytest.raises(RuntimeError, match="nothing was changed: no space left"):
         App.create(home)
     db = Database(cfg.db_path)
-    assert db.scalar("PRAGMA user_version") == len(MIGRATIONS) - 1 and db.setting("keep") == "me"
+    assert db.scalar("PRAGMA user_version") == 3 and db.setting("keep") == "me"
     db.close()
 
 

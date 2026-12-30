@@ -104,7 +104,7 @@ def no_real_service(tmp_path_factory, monkeypatch):
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     monkeypatch.setenv("CASTELLAN_HOME", str(tmp_path / "home"))
-    for key in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CASTELLAN_DISCORD_TOKEN", "CASTELLAN_OPENROUTER_API_KEY"):
+    for key in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CASTELLAN_DISCORD_TOKEN", "CASTELLAN_TELEGRAM_TOKEN", "CASTELLAN_OPENROUTER_API_KEY"):
         monkeypatch.delenv(key, raising=False)
     return tmp_path / "home"
 

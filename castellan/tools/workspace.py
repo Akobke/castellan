@@ -18,14 +18,14 @@ from ..surface import SurfaceError
 from .registry import Registry, RunContext, ToolResult, params, safe_name
 
 # Settings the agent may not change for anyone. The owner edits them in the files or the dashboard.
-PROTECTED = ("access.", "approvals.", "anthropic.", "overrides.", "self_update.", "dashboard.", "discord.guild_id", "discord.enabled",
+PROTECTED = ("access.", "approvals.", "anthropic.", "overrides.", "self_update.", "dashboard.", "discord.guild_id", "discord.enabled", "telegram.enabled",
              "claude.allow_usage_credits", "claude.command", "openrouter.enabled", "openrouter.daily_limit_usd", "openrouter.monthly_limit_usd",
              "openrouter.allowed_models", "openrouter.url", "ollama.url", "discord.private_server", "mcp.")
 
 
 # Not even by a request: a wrong click would lock the owner out or could cost money.
 NEVER_API = "Anthropic API billing has its own confirmation: /provider-enable-api or castellan api-billing."
-NEVER = {"access.owner_id": "Run castellan set-owner on the main machine.", "approvals.required": "Change it in the dashboard."}
+NEVER = {"access.owner_id": "Run castellan set-owner on the main machine.", "access.telegram_id": "Run castellan telegram-pair on the main machine.", "approvals.required": "Change it in the dashboard."}
 
 
 def member_folder(app, who: Principal) -> Path:

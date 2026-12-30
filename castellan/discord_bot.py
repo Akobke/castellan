@@ -14,7 +14,7 @@ from pathlib import Path
 import discord
 from discord import app_commands
 
-from . import discord_commands, log
+from . import discord_commands, log, surface
 from .access import Denied, Principal
 from .commands import ICONS, Commands
 from .discord_workspace import DiscordWorkspace
@@ -30,25 +30,7 @@ OPEN = ("pending", "planning", "running", "delegated", "waiting")
 
 
 def split(text: str, limit: int = LIMIT) -> list[str]:
-    """Split at line breaks and keep code fences balanced across messages."""
-    chunks, fence = [], ""
-    while text:
-        room = limit - len(fence) - 5
-        if len(text) <= room:
-            piece, text = text, ""
-        else:
-            cut = text.rfind("\n", room // 2, room)
-            cut = cut if cut > 0 else room
-            piece, text = text[:cut], text[cut:].lstrip("\n")
-        piece = fence + piece
-        open_fence = ""
-        for match in re.finditer(r"^```(\w*)", piece, re.M):
-            open_fence = "" if open_fence else f"```{match[1]}\n"
-        if open_fence:
-            piece += "\n```"
-        fence = open_fence if text else ""
-        chunks.append(piece)
-    return chunks or ["(empty)"]
+    return surface.split(text, limit)
 
 
 class ApprovalButton(discord.ui.DynamicItem[discord.ui.Button], template=r"approval:(?P<id>\w+):(?P<answer>yes|no)"):
@@ -222,16 +204,6 @@ class DiscordBot(DiscordWorkspace):
                     logger.info("could not check the server: %s", exc)
 
     # Incoming
-    def refuse(self, user_id: int, where: str) -> None:
-        """Record an unauthorized attempt, at most once an hour per person and place, without the content."""
-        key = (user_id, where)
-        if time.time() - self._refused.get(key, 0) > 3600:
-            if len(self._refused) > 5000:
-                self._refused.clear()
-            self._refused[key] = time.time()
-            self.db.audit(f"discord:{user_id}", "unauthorized", where)
-            log.event(logger, "ignored an unauthorized user", user=user_id, where=where)
-
     def place(self, channel, who: Principal) -> dict:
         """The conversation record for a channel. Without a shared record, each person has their own in a plain channel."""
         conversations, guild = self.app.conversations, getattr(channel, "guild", None)
@@ -546,13 +518,28 @@ class DiscordBot(DiscordWorkspace):
             raise Gone("not the owner's direct messages")
         return channel
 
-    async def send(self, target: str, payload: dict) -> None:
+    async def send(self, target: str, payload: dict) -> str | None:
         try:
-            await self._send(target, payload)
+            return await self._send(target, payload)
         except (discord.NotFound, discord.Forbidden) as exc:
             raise Gone(str(exc)) from exc
 
-    async def _send(self, target: str, payload: dict) -> None:
+    async def show_outcome(self, row: dict, outcome: str) -> None:
+        place, ident = row["sent_id"].split(":")
+        embed = self._embed(json.loads(row["payload"]))
+        embed.add_field(name="Outcome", value=outcome[:1000], inline=False)
+        with contextlib.suppress(discord.NotFound, discord.Forbidden, Gone):
+            await (await self._destination(place)).get_partial_message(int(ident)).edit(embed=embed, view=None)
+
+    @staticmethod
+    def _embed(payload: dict) -> discord.Embed:
+        title = payload["title"] or ("" if payload["kind"] == "notice" else "Castellan")
+        embed = discord.Embed(title=title[:250] or None, description=payload["text"][:3900], color=COLORS.get(payload["state"], 0x4A6FA5))
+        if payload["task_id"]:
+            embed.set_footer(text=" · ".join(p for p in (payload["task_id"], payload["state"]) if p))
+        return embed
+
+    async def _send(self, target: str, payload: dict) -> str | None:
         channel, text = await self._destination(target), payload["text"]
         if payload["kind"] == "file":
             path = Path(payload["file"])
@@ -573,15 +560,12 @@ class DiscordBot(DiscordWorkspace):
             for part in parts:
                 await channel.send(part)
             return
-        title = payload["title"] or ("" if payload["kind"] == "notice" else "Castellan")
-        embed = discord.Embed(title=title[:250] or None, description=text[:3900], color=COLORS.get(payload["state"], 0x4A6FA5))
-        if payload["task_id"]:
-            embed.set_footer(text=" · ".join(p for p in (payload["task_id"], payload["state"]) if p))
         extra = {}
         if payload.get("buttons"):
             extra["view"] = buttons_view(payload["buttons"])
-        await channel.send(embed=embed, **extra)
+        message = await channel.send(embed=self._embed(payload), **extra)
         if len(text) > 3900:
             for part in split(text[3900:]):
                 await channel.send(part)
+        return f"{channel.id}:{message.id}"
 

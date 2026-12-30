@@ -110,7 +110,8 @@ class Notifier:
                 if ways and self.important(row):
                     there = self.db.scalar("SELECT 1 FROM outbox WHERE channel=? AND target='' AND payload=? AND ABS(created-?)<5", (ways[0], row["payload"], row["created"]))
                     self.db.update("outbox", {"id": row["id"]}, **({"status": "dropped", "error": f"also sent through {ways[0]}"} if there else
-                                                                  {"channel": ways[0], "target": "", "attempts": 0}))
+                                                                  {"channel": ways[0], "target": "", "attempts": 0,
+                                                                   "payload": {k: v for k, v in json.loads(row["payload"]).items() if k != "done"}}))
                 elif missing and drop:
                     self.db.update("outbox", {"id": row["id"]}, status="dropped", error=f"{PLATFORMS.get(channel, (channel,))[0]} is not set up")
                     dropped += 1

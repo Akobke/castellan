@@ -88,6 +88,7 @@ Tool groups: `host`, `web`, `browser`, `memory`, `conversations`, `skill`, `skil
 | Setting | Default | Meaning |
 |---|---|---|
 | `access.owner_id` | `0` | The Discord user ID of your main account. Messages from the agent go there. |
+| `access.telegram_id` | `0` | The user ID of your Telegram account, the only one that is answered there. Set it with castellan telegram-pair. |
 | `access.accounts` | `[]` | IDs of your other Discord accounts. Each has the same full access as the main one, including this machine, so list only accounts that are yours. |
 
 ### security/policies.yaml
@@ -163,6 +164,13 @@ Tool groups: `host`, `web`, `browser`, `memory`, `conversations`, `skill`, `skil
 | `discord.stream_interval_s` | `1.5` | Seconds between edits while an answer is being written. |
 | `discord.max_attachment_mb` | `25` | Largest attachment that is read. |
 | `discord.presence` | `true` | Show what the agent is doing in its Discord status. |
+
+### telegram/telegram.yaml
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `telegram.enabled` | `true` | Connect to Telegram once a bot token is stored. |
+| `telegram.stream_interval_s` | `1.5` | Seconds between updates while an answer is being written. |
 
 ### discord/workspace.yaml
 

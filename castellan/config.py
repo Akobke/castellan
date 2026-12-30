@@ -26,11 +26,11 @@ import yaml
 from .schema import AGENT_KEYS, FILES, PROMPT_FILES, RETIRED, SECRET_NAME, SETTINGS, agent_problems, problem_with, prompt_problems
 
 DEFAULT_FILES = Path(__file__).parent / "defaults"
-SECRET_KEYS = ("DISCORD_TOKEN", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "DASHBOARD_PASSWORD_HASH")
+SECRET_KEYS = ("DISCORD_TOKEN", "TELEGRAM_TOKEN", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "DASHBOARD_PASSWORD_HASH")
 CONFIG_VERSION = 1
 # Changes to the file layout between releases: version -> function(folder). Each runs once, after a backup.
 CONFIG_MIGRATIONS: dict[int, Any] = {}
-_SECRET_LIKE = re.compile(r"sk-(ant|or|proj)-[\w-]{8,}|[MN][A-Za-z\d]{23,}\.[\w-]{6}\.[\w-]{27,}|\bgh[pousr]_[A-Za-z0-9]{20,}|\bAKIA[0-9A-Z]{16}\b")
+_SECRET_LIKE = re.compile(r"sk-(ant|or|proj)-[\w-]{8,}|[MN][A-Za-z\d]{23,}\.[\w-]{6}\.[\w-]{27,}|\b\d{6,12}:[A-Za-z0-9_-]{30,}|\bgh[pousr]_[A-Za-z0-9]{20,}|\bAKIA[0-9A-Z]{16}\b")
 
 
 class ConfigError(ValueError):

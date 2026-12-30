@@ -104,7 +104,7 @@ def service(cfg, wait: float = 0) -> Result:
         time.sleep(0.5)
 
 
-def _platform(state: dict | None, name: str) -> dict:
+def platform_state(state: dict | None, name: str) -> dict:
     """One chat platform as the running agent wrote it down. Earlier versions wrote only about Discord."""
     old = {"state": state["discord"], "connected": state["discord_connected"]} if state and name == "discord" else None
     return (state or {}).get("platforms", {}).get(name) or old or {"state": "not started" if state else "the agent is not running", "connected": False}
@@ -112,7 +112,7 @@ def _platform(state: dict | None, name: str) -> dict:
 
 def connected(cfg, state: dict) -> bool:
     """Every chat platform that is set up is connected."""
-    return all(_platform(state, name)["connected"] for name, (_, ready) in PLATFORMS.items() if ready(cfg))
+    return all(platform_state(state, name)["connected"] for name, (_, ready) in PLATFORMS.items() if ready(cfg))
 
 
 def platform(cfg, name: str, wait: float = 0) -> Result:
@@ -121,7 +121,7 @@ def platform(cfg, name: str, wait: float = 0) -> Result:
         return label, True, "not configured"
     until = time.time() + wait
     while True:
-        found = _platform(pulse(cfg), name)
+        found = platform_state(pulse(cfg), name)
         if found["connected"] or time.time() >= until:
             return label, found["connected"], found["state"]
         time.sleep(0.5)

@@ -608,3 +608,16 @@ async def test_later_accounts_see_hidden_channels_and_strangers_are_reported(wor
     w.guild.refuses = False
     await w.bot.look_around()
     assert hidden.let_in == {IPAD}
+
+
+async def test_a_request_decided_elsewhere_shows_its_outcome_and_loses_its_buttons(world):
+    w = await world()
+    ask = w.app.approvals.request("archive_project", "Archive x", "Details", {"project": "none"}, "agent")
+    await w.bot.flush()
+    await w.bot.show_decisions()
+    message = w.dm.sent[-1]
+    assert message.view is not None and not message.edits
+    await w.app.approvals.decide(ask["id"], False, BOSS, "dashboard")
+    await w.bot.show_decisions()
+    await w.bot.show_decisions()
+    assert message.edits == 1 and message.embed.fields[0].value == "Declined. Nothing was changed." and message.embed.description == "Details"

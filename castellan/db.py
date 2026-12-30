@@ -195,6 +195,10 @@ MIGRATIONS: list[str] = [
       server TEXT NOT NULL, tool TEXT NOT NULL, fingerprint TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
       first_seen REAL NOT NULL, changed REAL, PRIMARY KEY(server, tool));
     """,
+    # 5: which message on the platform a delivered one became, to mark a request as decided and to recognise replies
+    """
+    ALTER TABLE outbox ADD COLUMN sent_id TEXT NOT NULL DEFAULT '';
+    """,
 ]
 
 
