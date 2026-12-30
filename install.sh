@@ -93,6 +93,7 @@ wait_ready() { # seconds
 }
 
 dependencies() {
+  export PYTHONWARNINGS=ignore  # build tools print deprecation notes that mean nothing here
   "$python" -m pip install -q --upgrade pip
   if ! "$python" -m pip install -q -e "${root}[dev,browser,embeddings]"; then
     note "An optional package could not be installed. Continuing with the required ones."
