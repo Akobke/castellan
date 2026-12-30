@@ -32,7 +32,7 @@ def find_file(ctx: RunContext, ref: str) -> Path:
     app, who = ctx.app, ctx.who
     row = app.db.one("SELECT * FROM artifacts WHERE id=?", (ref,))
     if row:
-        conv = app.db.one("SELECT * FROM conversations WHERE id=?", (row["conversation_id"],))
+        conv = app.conversations.load(row["conversation_id"])
         if who.owner or row["creator"] == who.key or (conv and app.access.see_conversation(who, conv)):
             return Path(row["path"])
         raise ValueError(f"no file {ref}")
@@ -142,7 +142,7 @@ async def continue_in_thread(app, who: Principal, conv: dict, title: str, openin
     new = app.conversations.open("discord", ident, title[:120], "thread", who.key, visibility, conv["guild_id"] or str(app.cfg.get("discord.guild_id")), channel,
                                  conv["project_id"] if visibility != "server" else None, opening[:500])
     app.conversations.message(new, "assistant", opening, "agent")
-    app.conversations.update(conv, related=[new["id"], *conv["related"]][:10])  # noted on the older, possibly private side only
+    app.conversations.write(app.conversations.relate(conv, new["id"]))  # noted on the older, possibly private side only
     return new
 
 

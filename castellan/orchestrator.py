@@ -460,7 +460,7 @@ class Orchestrator:
     def _place(self, task: dict) -> dict | None:
         """The conversation the main task belongs to."""
         ident = task["conversation_id"] or self.db.scalar("SELECT conversation_id FROM tasks WHERE id=?", (task["root_id"],))
-        return self.db.one("SELECT * FROM conversations WHERE id=?", (ident,)) if ident else None
+        return self.app.conversations.load(ident)
 
     def _unblocked(self, task: dict) -> None:
         """The first sign of life from a provider that had blocked this task."""
@@ -476,7 +476,12 @@ class Orchestrator:
         private = self.app.conversations.is_private(conv)
         memory = self.cfg.agents[task["role"]]["memory"] != "none" and self.cfg.get("memory.enabled")
         memories = await self.app.memory.context(query, self.app.access.memory_scopes(who, private)) if memory else ""
-        related = await self.app.conversations.context(conv, who, query) if conv and memory else ""
+        related = ""
+        if conv and memory:
+            try:
+                related = await self.app.conversations.context(conv, who, query)
+            except Exception:  # a helpful extra, never a reason to leave a message unanswered
+                logger.exception("looking up related conversations failed for task %s", task["id"])
         return preamble(memories, related)
 
     def _history_note(self, task: dict) -> str:
@@ -633,7 +638,7 @@ class Orchestrator:
     # Conversations
     async def _chat(self, task: dict) -> None:
         self.set(task, state="running")
-        conv, who = self.db.one("SELECT * FROM conversations WHERE id=?", (task["conversation_id"],)), self.app.principal(task)
+        conv, who = self.app.conversations.get(task["conversation_id"]), self.app.principal(task)
         rows = self.db.all("SELECT * FROM messages WHERE conversation_id=? AND id>? ORDER BY id DESC LIMIT 60", (conv["id"], conv["history_from"]))[::-1]
         current = next((r for r in reversed(rows) if r["task_id"] == task["id"] and r["role"] == "user"), None)
         earlier = [r for r in rows if current is None or r["id"] < current["id"]]

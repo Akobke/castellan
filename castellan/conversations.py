@@ -55,6 +55,18 @@ class Conversations:
     def _row(row: dict) -> dict:
         return {**{k: v for k, v in row.items() if k != "embedding"}, **{k: json.loads(row[k]) for k in ("questions", "links", "related")}}
 
+    def load(self, ident: str | None) -> dict | None:
+        """The decoded record, or None. Use this (or get) instead of reading the table: lists are stored as JSON text."""
+        row = self.db.one("SELECT * FROM conversations WHERE id=?", (ident,)) if ident else None
+        return self._row(row) if row else None
+
+    def relate(self, conv: dict, *idents: str) -> dict:
+        """Put related conversations first in the record's list: each once, at most ten."""
+        current = self.load(conv["id"])  # not the caller's copy, which may be older
+        related = [i for i in dict.fromkeys([*idents, *(current or conv)["related"]]) if i != conv["id"]][:10]
+        self.db.update("conversations", {"id": conv["id"]}, related=related)
+        return self.load(conv["id"]) or conv
+
     def find(self, channel: str, external_id: str) -> dict | None:
         row = self.db.one("SELECT * FROM conversations WHERE channel=? AND external_id=?", (channel, external_id))
         return self._row(row) if row else None
@@ -240,7 +252,7 @@ class Conversations:
         found = await self.search(who, query, limit, self.is_private(conv), exclude=conv["id"]) if limit else []
         found = [f for f in found if f["summary"] and f["score"] >= 0.3]
         if found:
-            self.db.update("conversations", {"id": conv["id"]}, related=list(dict.fromkeys([f["id"] for f in found] + conv["related"]))[:10])
+            self.relate(conv, *(f["id"] for f in found))
         return "\n".join(f"- [{f['id']}] {f['title']} ({when(f['updated'])[:10]}): {f['summary'][:500]}" for f in found)
 
     def listing(self, who: Principal, status: str = "", limit: int = 50, private: bool = True) -> list[dict]:

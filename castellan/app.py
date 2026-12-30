@@ -223,7 +223,7 @@ class App:
                 place = self.conversations.open("discord", ident, task["title"], "thread", who.key, "private" if private else conv["visibility"], conv["guild_id"],
                                                 channel, conv["project_id"], objective[:500])
                 self.conversations.message(place, "user", objective, who.key, who.name)
-                self.conversations.update(conv, related=[place["id"], *conv["related"]][:10])
+                self.conversations.write(self.conversations.relate(conv, place["id"]))
                 self.orchestrator.set(task, conversation_id=place["id"])
             except SurfaceError as exc:
                 log.event(logger, "no thread for the task", task=task["id"], reason=str(exc))

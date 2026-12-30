@@ -41,7 +41,7 @@ class Notifier:
         self.app.bus.publish("notification", title=title, text=text, event=event, severity=severity)
         if SEVERITIES.index(severity) < SEVERITIES.index(self.cfg.get("notifications.min_severity")):
             return 0
-        conv = self.db.one("SELECT * FROM conversations WHERE id=?", (conversation_id or (task or {}).get("conversation_id"),))
+        conv = self.app.conversations.load(conversation_id or (task or {}).get("conversation_id"))
         targets: dict[str, None] = {}
         member = bool(task) and task["creator"] != "owner"
         for route in ["thread"] if member else self.cfg.get("notifications.routes").get(event, ["dm"]):
