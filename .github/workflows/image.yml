@@ -1,0 +1,53 @@
+name: image
+on:
+  pull_request:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  # Build on a real machine of each processor type and use the image like a user would. Nothing is published here.
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+        variant: [plain, browser]
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build --target ${{ matrix.variant }} --build-arg CASTELLAN_COMMIT="$(git rev-parse HEAD)" -t castellan:${{ matrix.variant }}-${{ matrix.arch }} .
+      - run: docker/check.sh castellan:${{ matrix.variant }}-${{ matrix.arch }} ${{ matrix.variant }}
+      - name: Keep the tested image for the release
+        if: github.ref_type == 'tag'
+        run: docker save castellan:${{ matrix.variant }}-${{ matrix.arch }} | gzip -1 > image.tar.gz
+      - if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@v7
+        with: { name: "image-${{ matrix.variant }}-${{ matrix.arch }}", path: image.tar.gz, retention-days: 1, compression-level: 0 }
+
+  # Only for version tags, and only the images that passed.
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { path: images }
+      - name: Push to GitHub's registry
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          for file in images/*/image.tar.gz; do docker load -i "$file"; rm "$file"; done
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker/publish.sh "ghcr.io/$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')" "${VERSION#v}"
