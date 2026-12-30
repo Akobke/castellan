@@ -1,6 +1,6 @@
 # Castellan
 
-A self-hosted agent that keeps your server: it answers on Discord, runs long tasks in the background, administers its host, browses, remembers, and works on projects over weeks. It uses your Claude plan through the official Claude Code CLI first, then your ChatGPT plan through OpenAI's Codex CLI if you have one, local models through Ollama and, if you turn it on, OpenRouter.
+A self-hosted agent that keeps your server: it answers on Discord and Telegram, runs long tasks in the background, administers its host, browses, remembers, and works on projects over weeks. It uses your Claude plan through the official Claude Code CLI first, then your ChatGPT plan through OpenAI's Codex CLI if you have one, local models through Ollama and, if you turn it on, OpenRouter.
 
 **Private by default.** The dashboard listens on 127.0.0.1, direct messages are for you alone, and no Anthropic API key is needed or used.
 
@@ -14,7 +14,7 @@ curl -fsSL https://raw.githubusercontent.com/Akobke/castellan/main/get.sh | bash
 
 This downloads the program to `~/castellan` (`CASTELLAN_DIR` changes that) and runs `install.sh` there. Running it again updates it, or finishes an installation that was interrupted. To read everything first, clone the repository and run `./install.sh` yourself.
 
-The installer gets a private Python when the system's is too old, sets up the browser, offers to install and sign in to Claude Code and Codex, asks for a dashboard password and Discord, installs the service (systemd or launchd) and checks everything. Run it as the user the agent should be. For root tasks the agent uses `sudo`, so give that user passwordless `sudo` only if it should administer the whole machine.
+The installer gets a private Python when the system's is too old, sets up the browser, offers to install and sign in to Claude Code and Codex, asks for a dashboard password, Discord and Telegram, installs the service (systemd or launchd) and checks everything. Run it as the user the agent should be. For root tasks the agent uses `sudo`, so give that user passwordless `sudo` only if it should administer the whole machine.
 
 **In a container instead:** `docker compose up -d` in a copy of this repository, then [docs/DOCKER.md](docs/DOCKER.md). A container looks after itself only. For an agent that administers the whole server, use the installation above.
 
@@ -23,7 +23,7 @@ The installer gets a private Python when the system's is too old, sets up the br
 | `./install.sh --check` | Says what is present and missing. Changes nothing. |
 | `./update.sh` | Shows what is new, makes a backup and reads it back, updates, restarts, checks. Goes back by itself if anything fails, and keeps messages that arrived meanwhile. |
 | `./update.sh --rollback` | Undoes the last update. Messages, memories and settings stay. |
-| `castellan verify` | Checks the database, the running service, Discord and a test chat with a stand-in model. Costs and posts nothing. |
+| `castellan verify` | Checks the database, the running service, Discord, Telegram and a test chat with a stand-in model. Costs and posts nothing. |
 | `./uninstall.sh` | Removes service and program. **Keeps your configuration and data.** `--purge` deletes them after you type a confirmation. |
 | `castellan doctor` | Checks every dependency and says how to fix problems. |
 | `castellan backup`, `castellan restore <file>` | Full backup without credentials, and back. One is made every night. |
@@ -31,6 +31,7 @@ The installer gets a private Python when the system's is too old, sets up the br
 ## Use
 
 - **Discord:** follow [docs/DISCORD.md](docs/DISCORD.md). Send the bot a direct message, or mention it in its server. `/help` lists the commands. If a sign-in expires, `/login` renews it from your phone.
+- **Telegram**, in addition or instead: follow [docs/TELEGRAM.md](docs/TELEGRAM.md). One private chat, with files, approvals and notifications.
 - **Dashboard:** http://127.0.0.1:8787. From another computer: `ssh -L 8787:127.0.0.1:8787 you@server`.
 - **Command line:** `castellan task "Check why the backups grew"`, `castellan tasks`.
 
@@ -55,7 +56,7 @@ To move them, copy [.env.example](.env.example) to `.env`.
 
 ## Documents
 
-- [Discord](docs/DISCORD.md) · [Configuration](docs/CONFIGURATION.md) · [Providers and billing](docs/PROVIDER_INTEGRATION.md) · [Outside MCP servers](docs/MCP.md) · [Docker](docs/DOCKER.md)
+- [Discord](docs/DISCORD.md) · [Telegram](docs/TELEGRAM.md) · [Configuration](docs/CONFIGURATION.md) · [Providers and billing](docs/PROVIDER_INTEGRATION.md) · [Outside MCP servers](docs/MCP.md) · [Docker](docs/DOCKER.md)
 - [Architecture](docs/ARCHITECTURE.md) · [Technical decisions](docs/TECHNICAL_DECISIONS.md) · [Implementation plan](docs/IMPLEMENTATION_PLAN.md)
 - [Changes](CHANGELOG.md) · [Project status](PROJECT_STATUS.md), including what is not verified · [Next steps](NEXT_STEPS.md)
 

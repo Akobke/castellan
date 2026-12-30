@@ -25,6 +25,9 @@
 | A backup before every database upgrade | Older versions cannot read a newer database | The first start after some updates takes longer |
 | Several chat platforms at once; notes, `#channel` routes and thinking stay on the one with a server | Each conversation has one place, and nothing is written twice | Without Discord there are no notes channels |
 | Texts are written with Discord's formatting everywhere | One internal format; another platform converts it | Its converter has to know that format |
+| Telegram by long polling | No open port and no public address | One program per bot; Telegram keeps messages for 24 hours |
+| Pairing with a code instead of typing an ID | The ID comes from Telegram itself, so no typing error locks you out or lets someone in | Needs the terminal once |
+| Answers in Telegram are written as drafts | Nothing half-finished stays after a crash, and the notification comes with the answer | A draft disappears after 30 seconds if it is not renewed |
 | Name | Anthropic's terms do not allow Claude in product names. A castellan keeps a castle. | |
 
 **What the protection cannot do.** You can give your agent a shell, and a shell can change files, also Castellan's own. Marking outside content as data and refusing sensitive actions after reading it lowers the risk of prompt injection; it does not remove it. Do not store on this machine what the agent must never reach.

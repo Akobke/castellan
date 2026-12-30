@@ -14,7 +14,8 @@
 | Configuration: validation, hot reload, versions, last working version, precedence, agents from files, export and import | Automated tests |
 | Claude Pro through the Claude Code CLI: chat with a shell tool, image understanding, delegation with independent check | Live run on macOS on 30 December 2026. All runs were counted to the subscription. |
 | ChatGPT through the Codex CLI | The real Codex 0.180.0 against a **pretend** OpenAI server: tool use, resumed chat, web search, a blocked attempt to write files. Limits, credits and errors: automated tests with a stand-in |
-| Several chat platforms at once | Automated tests with two **simulated** platforms: only one, only the other, both and none; an outage on one. Discord is still the only real one |
+| Several chat platforms at once | Automated tests with two **simulated** platforms: only one, only the other, both and none; an outage on one. approvals decided once and shown on both |
+| Telegram: pairing, strangers and groups, restart, chat, drafts, files, commands, approvals, 409, 429, formatting | Automated tests with a **fake** Bot API, written from the documentation of version 10.5; a real run of the agent and `castellan telegram-pair` against the same kind of fake |
 | Signing in from Discord and the dashboard | Both real programs were started, gave their link or code, and Claude's refused a wrong code. The rest: automated tests with stand-ins |
 | Dashboard | Every page looked at in a browser on desktop width, partly with example data, and measured for overflow at phone width; file editor tried with a wrong and a right change |
 | The `castellan` skill | Automated tests: its tools, refusals, approvals, and that every setting, tool and command it names exists. Its text was also tried with the real Claude Code on 30 December 2026 |
@@ -32,6 +33,7 @@
 
 | Part | Why | What it takes |
 |---|---|---|
+| A real Telegram bot | No bot token was available | The checklist in [NEXT_STEPS.md](NEXT_STEPS.md) |
 | A real Discord server | No bot token was available | [docs/DISCORD.md](docs/DISCORD.md), then `castellan doctor` |
 | An MCP server made by someone else, and a real model using its tools | It needs a program or account that you choose | [docs/MCP.md](docs/MCP.md), then `castellan mcp test <name>` and a question |
 | ChatGPT with a real account, and a completed sign-in through the bot for either plan | Only the owner can sign in | `/login provider: chatgpt`, then `/model chatgpt` and a question |

@@ -3,7 +3,7 @@
 One Python process (asyncio) with a SQLite database. No broker and no second service to keep alive.
 
 ```
- Discord        Dashboard (React)      Command line
+ Discord, Telegram   Dashboard (React)      Command line
     \                |                     /
      Access: who is this, what may they do            access.py
                      |
@@ -29,7 +29,7 @@ One Python process (asyncio) with a SQLite database. No broker and no second ser
 | `signin.py` | Signing in to a plan again through the provider's own program |
 | `memory.py` | Long-term memory: scopes, hybrid search, merging, decay |
 | `conversations.py` | Records, event history, summaries, search, decisions, bookmarks, projects |
-| `surface.py`, `discord_workspace.py`, `discord_bot.py`, `discord_commands.py` | What a chat platform is and can do, the ones in use, and Discord as the first |
+| `surface.py`, `discord_workspace.py`, `discord_bot.py`, `discord_commands.py` | What a chat platform is and can do, the ones in use, and Discord |
 | `thinking.py` | The #thinking channel: what agents say between steps, one message per piece of work |
 | `notify.py` | Routes, severity, quiet hours, digest, outbox |
 | `heartbeat.py`, `scheduler.py` | Checks without a model, standing instructions, cron and one-time jobs, upkeep |
@@ -37,6 +37,7 @@ One Python process (asyncio) with a SQLite database. No broker and no second ser
 | `mcp.py` | Lends Castellan's tools to the Claude and Codex programs |
 | `mcp_client.py` | The other direction: connects to outside MCP servers and puts their tools in the registry, one task per server |
 | `tools/manage.py`, `skills_builtin/castellan/` | Looking at and changing Castellan in plain words |
+| `telegram_bot.py`, `telegram_api.py`, `telegram_text.py`, `pairing.py` | Telegram: polling and the private chat, the calls to its API, formatting, and the one-time code |
 | `container.py`, `Dockerfile`, `compose.yaml`, `docker/` | What differs in a container; the image, its check and its release |
 | `selfdev.py`, `scripts/bootguard.py` | Self-updates in a worktree, tests, approval, rollback |
 | `web/` | API and the built dashboard |
