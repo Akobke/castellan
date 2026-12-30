@@ -23,7 +23,7 @@ dependencies = [
 [project.optional-dependencies]
 embeddings = ["fastembed>=0.4"]
 browser = ["playwright>=1.45"]
-dev = ["pytest>=8", "pytest-asyncio>=0.23"]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "pytest-xdist>=3"]
 
 [project.scripts]
 castellan = "castellan.cli:main"
@@ -36,4 +36,5 @@ castellan = ["web/static/**/*", "skills_builtin/**/*"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]

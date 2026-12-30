@@ -117,6 +117,7 @@ DEFAULTS: dict[str, Any] = {
     "self_update": {"enabled": True, "require_approval": True},
 }
 
+FREE_MAPS = ("roles", "routing.policies", "ollama.preferred", "openrouter.preferred")
 SECRET_KEYS = ("DISCORD_TOKEN", "OPENROUTER_API_KEY", "DASHBOARD_PASSWORD_HASH")
 
 
@@ -231,6 +232,8 @@ def validate_override(path: str, value: Any) -> Any:
             return value  # free-form maps
         else:
             raise ValueError(f"unknown setting: {'.'.join(parts[: i + 1])}")
+    if isinstance(node, dict) and path not in FREE_MAPS:
+        raise ValueError(f"{path} is a group of settings; change them one by one")
     if isinstance(node, bool) != isinstance(value, bool):
         raise ValueError(f"{path} expects {type(node).__name__}")
     if isinstance(node, (int, float)) and not isinstance(node, bool):

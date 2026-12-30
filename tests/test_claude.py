@@ -116,7 +116,7 @@ async def test_tools_reach_the_app_over_mcp(fake_cli, make_app):
     app.providers["claude"] = fake_cli.provider
     fake_cli.scenario(tool={"name": "shell", "arguments": {"command": "echo from-$((40+2))"}})
     task = app.orchestrator.submit("x", kind="scheduled")
-    from conftest import wait_state
+    from tests.conftest import wait_state
 
     done = await wait_state(app, task["id"], "completed", "failed")
     assert done["state"] == "completed" and "from-42" in done["result"]

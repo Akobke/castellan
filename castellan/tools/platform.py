@@ -74,8 +74,6 @@ def register(reg: Registry) -> None:
                   objective="Complete instructions", model="Optional model reference")}))
     async def delegate(ctx, tasks):
         results = await ctx.app.orchestrator.delegate(ctx, tasks)
-        external = [r for r in results if r["role"] in ("research", "browser")]
-        ctx.tainted = ctx.tainted or bool(external)
         return "\n\n".join(f"## Subagent {r['task_id']} ({r['role']}, {r['model'] or 'no model'}): {r['status']}\n{r['result']}" for r in results)
 
     # Background tasks

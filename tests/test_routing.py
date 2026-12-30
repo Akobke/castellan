@@ -1,5 +1,5 @@
 import pytest
-from conftest import FakeEmbed, FakeProvider
+from tests.conftest import FakeEmbed, FakeProvider
 
 from castellan.providers.base import IMAGE_GEN, TEXT, TOOLS, VISION, AgentRequest, Health, ProviderError
 from castellan.routing import classify

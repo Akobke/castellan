@@ -233,9 +233,11 @@ class Memory:
         report = {"extracted": 0, "updated": 0, "retired": 0}
         report["reindexed"] = await self.reindex()
         mark = self.db.setting("memory.watermark", 0)
-        rows = self.db.all("SELECT m.id, m.role, m.content FROM messages m WHERE m.id>? ORDER BY m.id LIMIT 200", (mark,))
+        rows = self.db.all("SELECT m.id, m.role, m.content, EXISTS(SELECT 1 FROM tool_calls c WHERE c.root_id=m.task_id AND c.tool IN "
+                           "('WebSearch','WebFetch','web_fetch','web_search','browser')) outside FROM messages m WHERE m.id>? ORDER BY m.id LIMIT 200", (mark,))
         if sum(1 for r in rows if r["role"] == "user") >= 1:
-            transcript = "\n".join(f"{r['role']}: {r['content'][:1500]}" for r in rows)[:40000]
+            # Replies that drew on web content are left out: a page must not become a trusted memory by way of a summary.
+            transcript = "\n".join(f"{r['role']}: {r['content'][:1500]}" for r in rows if r["role"] == "user" or not r["outside"])[:40000]
             related = await self.search(transcript[-4000:], limit=20, touch=False)
             known = "\n".join(f"[{m['id']}] ({m['kind']}) {m['content']}" for m in related) or "(none)"
             request = AgentRequest(

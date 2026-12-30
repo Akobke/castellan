@@ -31,6 +31,7 @@ logger = log.get("orchestrator")
 STATES = ("pending", "planning", "running", "waiting", "delegated", "completed", "failed", "cancelled")
 FINAL = ("completed", "failed", "cancelled")
 LIVE = ("planning", "running", "delegated")
+READS_OUTSIDE = "('WebSearch','WebFetch','web_fetch','web_search','browser')"
 
 PLAN_SCHEMA = {"type": "object", "required": ["title", "steps", "success_criteria"], "properties": {
     "title": {"type": "string"}, "steps": {"type": "array", "items": {"type": "string"}},
@@ -455,7 +456,7 @@ class Orchestrator:
         text = f"Objective: {task['objective'][:500]}\nOutcome: {'succeeded' if success else 'failed'}. {task['result'][:700]}"
         text += f"\nSteps: {steps[:500]}" if steps else ""
         text += f"\nWhat went wrong: {gaps[:400]}" if gaps else ""
-        external = self.db.scalar("SELECT COUNT(*) FROM tool_calls WHERE root_id=? AND tool IN ('WebSearch','WebFetch','web_fetch','web_search','browser')", (task["root_id"],))
+        external = self.db.scalar(f"SELECT COUNT(*) FROM tool_calls WHERE root_id=? AND tool IN {READS_OUTSIDE}", (task["root_id"],))
         await self.app.memory.add(text, "episode", 0.5 if success else 0.6, tags="success" if success else "failure",
                                   trust="external" if external else "agent", source_type="task", source_id=task["id"])
 
@@ -541,7 +542,12 @@ class Orchestrator:
             handle.add_done_callback(lambda _, i=child["id"]: (self._active.pop(i, None), self._intent.pop(i, None)))
             handles.append(handle)
         try:
-            return list(await asyncio.gather(*handles))
+            results = list(await asyncio.gather(*handles))
+            # What a child read from outside reaches the parent through its report. A grandchild counts through its own parent.
+            marks = ",".join("?" * len(children))
+            ctx.tainted = ctx.tainted or any(r["external"] for r in results) or bool(self.db.scalar(
+                f"SELECT COUNT(*) FROM tool_calls WHERE task_id IN ({marks}) AND tool IN {READS_OUTSIDE}", [c["id"] for c in children]))
+            return results
         finally:
             for handle in handles:
                 handle.cancel()
@@ -556,10 +562,10 @@ class Orchestrator:
     async def _child(self, task: dict) -> dict:
         log.task_var.set(task["id"])
         log.root_var.set(task["root_id"])
-        started = time.time()
+        started, external = time.time(), False
 
         def outcome() -> dict:
-            return {"task_id": task["id"], "role": task["role"], "status": task["state"], "model": task["model_used"],
+            return {"task_id": task["id"], "external": external, "role": task["role"], "status": task["state"], "model": task["model_used"],
                     "result": task["result"] if task["state"] == "completed" else task["error"]}
 
         try:
@@ -573,7 +579,8 @@ class Orchestrator:
                 prompt = (f"{preamble(await self.app.memory.context(task['objective']))}\nAnother agent delegated this to you:\n{task['objective']}\n\n"
                           "Do it, check it, and reply with a self-contained result. The other agent sees only your final reply.")
                 async with asyncio.timeout(task["timeout_s"]):
-                    result, _, _ = await self.agent(task, task["role"], prompt, category)
+                    result, _, run = await self.agent(task, task["role"], prompt, category)
+                external = run.tainted
                 self.set(task, state="completed", result=result.text, finished=time.time(), active_s=time.time() - started)
             finally:
                 await asyncio.shield(self.slots.release())
