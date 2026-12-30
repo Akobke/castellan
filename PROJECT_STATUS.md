@@ -14,6 +14,7 @@
 | Configuration: validation, hot reload, versions, last working version, precedence, agents from files, export and import | Automated tests |
 | Claude Pro through the Claude Code CLI: chat with a shell tool, image understanding, delegation with independent check | Live run on macOS on 30 December 2026. All runs were counted to the subscription. |
 | ChatGPT through the Codex CLI | The real Codex 0.180.0 against a **pretend** OpenAI server: tool use, resumed chat, web search, a blocked attempt to write files. Limits, credits and errors: automated tests with a stand-in |
+| Several chat platforms at once | Automated tests with two **simulated** platforms: only one, only the other, both and none; an outage on one. Discord is still the only real one |
 | Signing in from Discord and the dashboard | Both real programs were started, gave their link or code, and Claude's refused a wrong code. The rest: automated tests with stand-ins |
 | Dashboard | Every page looked at in a browser on desktop width, partly with example data, and measured for overflow at phone width; file editor tried with a wrong and a right change |
 | The `castellan` skill | Automated tests: its tools, refusals, approvals, and that every setting, tool and command it names exists. Its text was also tried with the real Claude Code on 30 December 2026 |
