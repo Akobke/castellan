@@ -17,6 +17,7 @@
 | Signing in from Discord and the dashboard | Both real programs were started, gave their link or code, and Claude's refused a wrong code. The rest: automated tests with stand-ins |
 | Dashboard | Every page looked at in a browser on desktop width, partly with example data, and measured for overflow at phone width; file editor tried with a wrong and a right change |
 | The `castellan` skill | Automated tests: its tools, refusals, approvals, and that every setting, tool and command it names exists. Its text was also tried with the real Claude Code on 30 December 2026 |
+| Outside MCP servers: both transports, crash and reconnect, a server that hangs at the start, allowed and denied tools, marking as outside content, secrets, changes while running, changed tools | Automated tests with a stand-in program (the older protocol) and a local HTTP server made with the official package (the newest protocol) |
 | Installer on macOS | Real run in a separate home folder, without the launchd service |
 | Linux: tests, installer as a normal user and as root, systemd service, restart after a crash, uninstall, web browser tool with a real Chromium | GitHub Actions on Ubuntu 22.04 and 24.04, Python 3.11 and 3.13, 30 December 2026 |
 | Update, undoing a broken update, uninstall | Automated tests with a real Git repository in a temporary folder and a running agent; systemd is played by a script, Discord is not connected |
@@ -28,6 +29,7 @@
 | Part | Why | What it takes |
 |---|---|---|
 | A real Discord server | No bot token was available | [docs/DISCORD.md](docs/DISCORD.md), then `castellan doctor` |
+| An MCP server made by someone else, and a real model using its tools | It needs a program or account that you choose | [docs/MCP.md](docs/MCP.md), then `castellan mcp test <name>` and a question |
 | ChatGPT with a real account, and a completed sign-in through the bot for either plan | Only the owner can sign in | `/login provider: chatgpt`, then `/model chatgpt` and a question |
 | A real usage limit of the Claude plan | It cannot be triggered on purpose | It will show in the first busy week |
 | OpenRouter and image generation with a real key | No key | Store a key and enable it |
@@ -47,5 +49,6 @@
 - `web_search` for models other than Claude and ChatGPT reads DuckDuckGo's result page and can break when that changes.
 - Skills are written by the agent or by you, or installed from a source you name. Skills from outside stay switched off until you enable them.
 - Scheduled and heartbeat tasks run in one pass, without the independent check.
+- Outside MCP servers: tools only, no sign-in through a browser. A program started as a server has the agent's rights.
 - The macOS service runs while you are logged in.
 - One machine, one owner. PostgreSQL is prepared for in the design, not built.

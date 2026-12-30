@@ -53,7 +53,7 @@ To move them, copy [.env.example](.env.example) to `.env`.
 
 ## Documents
 
-- [Discord](docs/DISCORD.md) · [Configuration](docs/CONFIGURATION.md) · [Providers and billing](docs/PROVIDER_INTEGRATION.md)
+- [Discord](docs/DISCORD.md) · [Configuration](docs/CONFIGURATION.md) · [Providers and billing](docs/PROVIDER_INTEGRATION.md) · [Outside MCP servers](docs/MCP.md)
 - [Architecture](docs/ARCHITECTURE.md) · [Technical decisions](docs/TECHNICAL_DECISIONS.md) · [Implementation plan](docs/IMPLEMENTATION_PLAN.md)
 - [Project status](PROJECT_STATUS.md), including what is not verified · [Next steps](NEXT_STEPS.md)
 

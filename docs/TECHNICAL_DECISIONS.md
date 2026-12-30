@@ -7,6 +7,8 @@
 | Official Codex CLI for ChatGPT, not the API | It uses the plan you have. An API key would be billed separately. | A second program to keep up to date |
 | Signing in through the bot starts the provider's program | Passwords and logins stay between you and the provider | Claude's one-time code passes through Discord |
 | Castellan's own tools for every model | One place for permissions, logs, limits and injection rules | The CLIs' built-in tools are unused |
+| Outside MCP servers are connected by Castellan, not by the CLIs | One record, one set of limits, and they work with every model | The CLIs' own MCP settings are unused |
+| A new MCP server offers no tools until you list them | You decide what a stranger's program may do here | One more step |
 | Only the owner is served, from any of their accounts | One person uses it. Fewer rules, and nothing to get wrong | Sharing it with others means a second installation |
 | Quiet chats continue from a summary | A long session is sent again with every message and uses up the plan | Details that are not in the summary have to be looked up |
 | Tasks wait at a usage limit by default | Half a task by a weaker model is worse than a later whole one | Configurable per kind of work |
