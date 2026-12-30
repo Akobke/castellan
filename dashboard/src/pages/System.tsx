@@ -4,7 +4,7 @@ import { Dialog, Empty, Loading, Meter, Page, Section, Status, useActions } from
 
 export function System() {
   const { data, error } = useApi("system", ["heartbeat"], 10);
-  const backups = useApi<Row[]>("backups"), browser = useApi("browser", ["tool.end"]), settings = useApi("settings", ["settings"]);
+  const backups = useApi<Row[]>("backups"), browser = useApi("browser", ["tool.end"]), settings = useApi("settings", ["settings"]), mcp = useApi("mcp", ["mcp", "settings"]);
   const { run, ask } = useActions();
   const [shot, setShot] = useState<string>();
   if (!data) return <Page title="System"><Loading error={error} /></Page>;
@@ -26,6 +26,10 @@ export function System() {
         <div className="row"><button className="primary" onClick={() => run(() => api("self-update/apply", "POST"), "Installed, restarting")}>Apply and restart</button><button onClick={() => run(async () => { await api("self-update/reject", "POST"); settings.reload(); })}>Discard</button></div></div>}
       {update?.previous && <p>Earlier version: <code>{update.previous.slice(0, 10)}</code> <button onClick={async () => { if (await ask("The agent goes back to the version before the last self-update and restarts.", "Go back")) run(() => api("self-update/rollback", "POST"), "Restarting on the earlier version"); }}>Go back to it</button></p>}
     </Section>}
+    <Section title="Outside MCP servers" aside={<a href={`#/settings/files/${encodeURIComponent("tools/mcp.yaml")}`}>Edit as file</a>}>{mcp.data && (mcp.data.servers.length ? <>
+      <div className="lines">{mcp.data.servers.map((s: Row) => { const offered = s.tools.filter((t: Row) => t.offered_as); return <details key={s.name}><summary className="line"><Status ok={s.state === "ready"} off={s.state === "off" || s.state === "connecting"}>{{ ready: "connected", off: "off", connecting: "connecting" }[s.state as "ready"] ?? "not connected"}</Status><strong>{s.name}</strong><span className="grow clip hint">{s.error || s.target}</span><span className="hint">{offered.length} of {s.tools.length} tools offered</span></summary>
+        {s.tools.length ? <ul className="history">{s.tools.map((t: Row) => <li key={t.name}><time>{t.offered_as ? "offered" : "left out"}</time><span><code>{t.name}</code> <span className="hint">{t.why_not ? `${t.why_not}. ` : ""}{t.description}</span></span></li>)}</ul> : <p className="hint">No tools are known yet.</p>}</details>; })}</div>
+      {mcp.data.agents_without.length > 0 && <p className="problem">Not used by {mcp.data.agents_without.join(", ")}: add mcp to the line tools: [...] in their files.</p>}</> : <Empty>None. Add one in tools/mcp.yaml to give agents the tools of another program or service.</Empty>)}</Section>
     <Section title="Browser">{browser.data && (browser.data.available ? <>
       {browser.data.sessions.length ? <div className="lines">{browser.data.sessions.map((s: Row) => <div className="line" key={s.name}><strong>{s.name}</strong><span className="grow clip hint">{s.tabs[s.active_tab]?.url}</span><button onClick={() => run(async () => setShot((await api(`browser/${s.name}/screenshot`)).image))}>View</button></div>)}</div> : <Empty>No browser sessions are open.</Empty>}
       {browser.data.activity.length > 0 && <ul className="history">{browser.data.activity.slice(0, 10).map((a: Row, i: number) => <li key={i}><time>{ago(a.ts)}</time><span>{a.action} <span className="hint">{a.url}</span></span></li>)}</ul>}</> : <Empty>{browser.data.detail}</Empty>)}</Section>
