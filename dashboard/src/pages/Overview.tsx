@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ago, api, bytes, span, useApi, type Row } from "../api";
-import { Empty, Loading, Meter, Page, Section, State, Status, Text, useActions } from "../ui";
+import { Approvals } from "./Approvals";
+import { Empty, Loading, Meter, Page, Problem, Section, State, Status, Text, useActions } from "../ui";
 
 export function TaskLine({ t }: { t: Row }) {
   return <a className="line" href={`#/tasks/${t.id}`}><State state={t.state} reason={t.wait_reason} /><span className="grow clip">{t.title}</span>
@@ -32,7 +33,7 @@ function Days({ rows }: { rows: Row[] }) {
 }
 
 export function Overview() {
-  const { data, error } = useApi("overview", ["task.state", "heartbeat", "settings"], 15);
+  const { data, error, reload } = useApi("overview", ["task.state", "heartbeat", "settings", "approval"], 15);
   const { run } = useActions();
   const [text, setText] = useState("");
   if (!data) return <Page title="Overview"><Loading error={error} /></Page>;
@@ -45,6 +46,8 @@ export function Overview() {
       if (await run(() => api("tasks", "POST", { objective: text }), "Task started")) setText("");
     }}><input aria-label="New task" placeholder="Give the agent something to do" value={text} onChange={(e) => setText(e.target.value)} /><button className="primary" disabled={!text.trim()}>Start task</button></form>
 
+    {data.problems.length > 0 && <Problem>{`A configuration file has a mistake. The last working version stays in use.\n${data.problems.map((p: Row) => `${p.file}: ${p.message}`).join("\n")}`}</Problem>}
+    <Approvals items={data.approvals} onChange={reload} />
     {asking.map((t: Row) => <a key={t.id} className="callout" href={`#/tasks/${t.id}`}><strong>{t.title}</strong><Text>{t.question}</Text><span>Answer it</span></a>)}
 
     <div className="split">

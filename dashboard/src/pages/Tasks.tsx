@@ -5,35 +5,61 @@ import { Attachment } from "./Chat";
 import { TaskLine } from "./Overview";
 
 const FILTERS = { "": "All", "pending,planning,running,delegated,waiting": "Open", completed: "Completed", failed: "Failed", cancelled: "Cancelled" };
-const ROLES = ["general", "research", "coding", "devops", "browser"];
+const BOARD: [string, (t: Row) => boolean][] = [
+  ["Queued", (t) => t.state === "pending"], ["In progress", (t) => ["planning", "running", "delegated"].includes(t.state)], ["Blocked", (t) => t.state === "waiting"],
+  ["Completed", (t) => t.state === "completed"], ["Failed", (t) => t.state === "failed"]];
 
 function NewTask({ onClose }: { onClose: () => void }) {
   const { run } = useActions();
-  const models = useApi("models").data;
-  const [f, set] = useState({ objective: "", role: "general", model: "", priority: 5 });
+  const models = useApi("models").data, roles = useApi("agents").data?.roles as Row[] | undefined, projects = useApi<Row[]>("projects").data;
+  const [f, set] = useState({ objective: "", role: "general", model: "", priority: 5, project: "" });
   return <Dialog title="New task" onClose={onClose}><form onSubmit={async (e) => {
     e.preventDefault();
     await run(async () => { const t = await api("tasks", "POST", f); location.hash = `#/tasks/${t.id}`; });
   }}>
     <Field label="Objective" hint="Say what should be true at the end. The agent plans, does the work, and has the result checked."><textarea rows={5} autoFocus value={f.objective} onChange={(e) => set({ ...f, objective: e.target.value })} /></Field>
     <div className="grid3">
-      <Field label="Role"><select value={f.role} onChange={(e) => set({ ...f, role: e.target.value })}>{ROLES.map((r) => <option key={r}>{r}</option>)}</select></Field>
+      <Field label="Agent"><select value={f.role} onChange={(e) => set({ ...f, role: e.target.value })}>{(roles ?? [{ name: "general" }]).filter((r) => !["chat", "verifier"].includes(r.name)).map((r) => <option key={r.name}>{r.name}</option>)}</select></Field>
       <Field label="Model"><select value={f.model} onChange={(e) => set({ ...f, model: e.target.value })}><option value="">Automatic</option>{models?.models.filter((m: Row) => m.capabilities.includes("tools")).map((m: Row) => <option key={m.ref}>{m.ref}</option>)}</select></Field>
       <Field label="Priority"><select value={f.priority} onChange={(e) => set({ ...f, priority: +e.target.value })}><option value={2}>High</option><option value={5}>Normal</option><option value={8}>Low</option></select></Field>
+      {!!projects?.length && <Field label="Project"><select value={f.project} onChange={(e) => set({ ...f, project: e.target.value })}><option value="">None</option>{projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>}
     </div>
     <div className="row end"><button className="primary" disabled={!f.objective.trim()}>Start task</button></div>
   </form></Dialog>;
 }
 
+function Board() {
+  const { data, error } = useApi<Row[]>("tasks?limit=100", ["task.state"], 30);
+  if (!data) return <Loading error={error} />;
+  return <div className="board">{BOARD.map(([title, fits]) => { const rows = data.filter(fits); return <div key={title}><h3>{title} <span className="hint">{rows.length}</span></h3>
+    {rows.slice(0, 12).map((t) => <a className="card" key={t.id} href={`#/tasks/${t.id}`}><span className="clamp">{t.title}</span><span className="hint">{t.state === "waiting" ? <State state={t.state} reason={t.wait_reason} /> : ago(t.updated)}</span></a>)}</div>; })}</div>;
+}
+
+function Queue() {
+  const { data, error, reload } = useApi<Row[]>("queue", ["task.state"], 15);
+  const { run } = useActions();
+  if (!data) return <Loading error={error} />;
+  const act = (id: string, action: string, body = {}) => run(async () => { await api(`tasks/${id}/${action}`, "POST", body); reload(); });
+  return data.length ? <div className="scroll"><table><thead><tr><th>Task</th><th>State</th><th>Continues</th><th>Priority</th><th /></tr></thead><tbody>{data.map((t) => <tr key={t.id}>
+    <td><a href={`#/tasks/${t.id}`}>{t.title}</a>{t.creator !== "owner" && <div className="hint">from a server member</div>}</td><td><State state={t.state} reason={t.wait_reason} /></td>
+    <td>{t.state !== "waiting" ? "" : t.reset_at ? `when the limit resets, ${ago(t.reset_at)}` : t.wake_at ? `next check ${ago(t.wake_at)}` : "when you act"}</td>
+    <td><select aria-label="Priority" value={t.priority <= 3 ? 2 : t.priority >= 7 ? 8 : 5} onChange={(e) => act(t.id, "prioritize", { priority: +e.target.value })}><option value={2}>High</option><option value={5}>Normal</option><option value={8}>Low</option></select></td>
+    <td><div className="row nowrap">{t.state === "waiting" ? t.wait_reason !== "question" && <button onClick={() => act(t.id, "resume")}>Resume now</button> : <button onClick={() => act(t.id, "pause")}>Pause</button>}</div></td></tr>)}</tbody></table></div>
+    : <Empty>The queue is empty. When a usage limit is reached, unfinished work waits here and continues by itself.</Empty>;
+}
+
 export function Tasks() {
+  const [view, setView] = useState<"list" | "board" | "queue">("list");
   const [state, setState] = useState("");
   const [size, setSize] = useState(50);
   const [adding, setAdding] = useState(false);
   const { data, error } = useApi<Row[]>(`tasks?state=${state}&limit=${size}`, ["task.state"], 30);
   return <Page title="Tasks" actions={<button className="primary" onClick={() => setAdding(true)}>New task</button>}>
+    <div className="filters"><Tabs label="View" value={view} options={[["list", "List"], ["board", "Board"], ["queue", "Queue"]]} onChange={setView} /></div>
+    {view === "board" ? <Board /> : view === "queue" ? <Queue /> : <>
     <Tabs label="Filter by state" value={state} options={Object.entries(FILTERS)} onChange={setState} />
     {!data ? <Loading error={error} /> : data.length ? <div className="lines">{data.map((t) => <TaskLine key={t.id} t={t} />)}</div> : <Empty>No tasks here.</Empty>}
-    {data?.length === size && size < 200 && <button onClick={() => setSize(200)}>Show more</button>}
+    {data?.length === size && size < 200 && <button onClick={() => setSize(200)}>Show more</button>}</>}
     {adding && <NewTask onClose={() => setAdding(false)} />}
   </Page>;
 }
@@ -45,6 +71,7 @@ const describe = (e: Row): string => {
     case "agent_run": return `${d.role} ran on ${d.model} (${d.reason})`;
     case "verification": return d.achieved ? "Check passed" : `Check found gaps: ${(d.gaps ?? []).join("; ")}`;
     case "plan": return `Planned ${d.steps?.length ?? 0} steps`;
+    case "resumed": return `Continued from the last checkpoint (${d.provider})`;
     case "answer": return `You answered: ${d.text}`;
     default: return e.type.replaceAll("_", " ");
   }

@@ -10,7 +10,7 @@ const STATES = {
 } as const;
 const REASONS: Record<string, string> = {
   question: "Needs your answer", paused: "Paused", rate_limited: "Waiting for the usage limit to reset", auth: "Waiting for a sign-in",
-  billing: "Waiting: billing limit", retry: "Retrying soon",
+  billing: "Waiting: billing limit", network: "Waiting for the network", unavailable: "Waiting for the model provider", approval: "Needs your approval", retry: "Retrying soon",
 };
 
 export function State({ state, reason }: { state: string; reason?: string }) {
@@ -83,7 +83,7 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
     setTimeout(() => setNotes((n) => n.filter((x) => x.id !== id)), bad ? 9000 : 3500);
   };
   const run: Run = async (work, done) => {
-    try { await work(); if (done) note(done); return true; } catch (e) { note((e as Error).message, true); return false; }
+    try { const said = await work(); if (done || typeof said === "string") note(done ?? said as string); return true; } catch (e) { note((e as Error).message, true); return false; }
   };
   const ask: Ask = (text, confirm) => new Promise((answer) => setQuestion({ text, confirm, answer }));
   const settle = (yes: boolean) => { question?.answer(yes); setQuestion(undefined); };

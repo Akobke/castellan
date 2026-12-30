@@ -29,6 +29,14 @@ logger = log.get("dashboard")
 STATIC = Path(__file__).parent / "static"
 OPEN_PATHS = ("/api/login", "/api/session")
 
+def exact(value: Any) -> Any:
+    """Discord IDs are larger than the integers JavaScript can hold exactly, so they are sent as text."""
+    if isinstance(value, dict):
+        return {k: exact(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [exact(v) for v in value]
+    return str(value) if isinstance(value, int) and abs(value) > 2**53 else value
+
 
 def create_api(app) -> FastAPI:
     cfg, db, orch = app.cfg, app.db, app.orchestrator
@@ -368,13 +376,13 @@ def create_api(app) -> FastAPI:
     # Settings
     @api.get("/api/settings")
     async def settings():
-        return {"values": cfg.data, "secrets": {k: bool(cfg.secrets.get(k)) for k in SECRET_KEYS}, "settings": cfg.describe(),
+        return {"secrets": {k: bool(cfg.secrets.get(k)) for k in SECRET_KEYS}, "settings": exact(cfg.describe()),
                 "folders": {"config": str(cfg.config_dir), "data": str(cfg.home), "logs": str(cfg.log_dir)}, "self_update": app.selfdev.status()}
 
     @api.patch("/api/settings")
     async def change_settings(changes: dict[str, Any] = Body()):
         app.configure(changes, "dashboard")
-        return cfg.data
+        return {"ok": True}
 
     # Configuration files
     def file_info(name: str) -> dict:
@@ -384,7 +392,7 @@ def create_api(app) -> FastAPI:
 
     @api.get("/api/config")
     async def config():
-        return {"files": [file_info(n) for n in cfg.file_names()], "settings": cfg.describe(), "problems": cfg.problems, "folder": str(cfg.config_dir), "loaded": cfg.loaded_at}
+        return {"files": [file_info(n) for n in cfg.file_names()], "problems": cfg.problems, "folder": str(cfg.config_dir), "loaded": cfg.loaded_at}
 
     @api.get("/api/config/file")
     async def config_file(name: str):

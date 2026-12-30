@@ -75,7 +75,7 @@ async def test_tasks_and_chat(owner):
 
 
 async def test_settings_and_secrets(owner):
-    assert (await owner.patch("/api/settings", json={"limits.max_turns": 12})).json()["limits"]["max_turns"] == 12
+    assert (await owner.patch("/api/settings", json={"limits.max_turns": 12})).json() == {"ok": True} and owner.app.cfg.get("limits.max_turns") == 12
     for bad in ({"limits.nope": 1}, {"limits.max_turns": "many"}, {"limits": {"max_turns": "x"}}, {"dashboard.port": True}):
         assert (await owner.patch("/api/settings", json=bad)).status_code == 400
     assert (await owner.put("/api/secrets/OPENROUTER_API_KEY", json={"value": "sk-or-secretvalue123"})).status_code == 200
@@ -145,3 +145,12 @@ async def test_projects_conversations_and_approvals(owner):
     assert (await owner.get("/api/models")).json()["api_billing"]["by"] == "dashboard"
     await owner.post("/api/providers/anthropic/disable")
     assert (await owner.get("/api/models")).json()["api_billing"] is None
+
+
+async def test_long_discord_ids_survive_the_dashboard(owner):
+    http = owner
+    ident = "123456789012345678"
+    assert (await http.patch("/api/settings", json={"access.owner_id": ident})).status_code == 200
+    rows = (await http.get("/api/settings")).json()["settings"]
+    assert next(r["value"] for r in rows if r["path"] == "access.owner_id") == ident
+    assert str(owner.app.cfg.get("access.owner_id")) == ident

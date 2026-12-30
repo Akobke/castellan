@@ -32,7 +32,7 @@ export function Chat() {
     fresh.current = false; setSent(task_id); setText(""); setFiles([]); setStream(""); reload();
   });
   const ready = text.trim() || files.length;
-  return <Page title="Chat" actions={<button onClick={async () => { if (await ask("This removes the messages in this conversation. Long-term memory stays.", "Clear conversation")) run(async () => { await api("chat", "DELETE"); reload(); }); }}>Clear conversation</button>}>
+  return <Page title="Chat" actions={<button onClick={async () => { if (await ask("The agent starts fresh and no longer sees the earlier messages. The conversation record and long-term memory stay.", "Start over")) run(async () => { await api("chat", "DELETE"); reload(); }); }}>Start over</button>}>
     <div className="chat" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); upload(e.dataTransfer.files); }}>
       <div className="messages">
         {data && !data.messages.length && <p className="empty">Ask a question, or describe work to be done. Long work moves to a background task and reports back here.</p>}
