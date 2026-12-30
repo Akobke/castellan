@@ -95,13 +95,12 @@ async def validate(folder: Path, run_test: bool = True) -> dict:
             jsonschema.Draft202012Validator.check_schema(tool.get("parameters") or {"type": "object"})
         except jsonschema.SchemaError as exc:
             raise SkillError(f"tool {tool['name']}: invalid parameters schema") from exc
-    checks = {".sh": ("bash", "-n"), ".py": ("python3", "-m", "py_compile"), ".js": ("node", "--check")}
+    checks = {".sh": ("bash", "-n"), ".py": ("python3", "-c", "import ast,sys; ast.parse(open(sys.argv[1], 'rb').read(), sys.argv[1])"), ".js": ("node", "--check")}
     for path in folder.rglob("*"):
         if path.suffix in checks and path.is_file() and shutil.which(checks[path.suffix][0]):
             code, out = await _run(*checks[path.suffix], str(path.resolve()), cwd=folder)
             if code:
                 raise SkillError(f"{path.name} has a syntax error: {out[-500:]}")
-    shutil.rmtree(folder / "scripts" / "__pycache__", ignore_errors=True)
     test = folder / "scripts" / "test.sh"
     if run_test and test.is_file():
         code, out = await _run("bash", str(test.resolve()), cwd=folder)
