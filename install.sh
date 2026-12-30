@@ -226,7 +226,11 @@ install_castellan() {
   say "2. Python environment"; make_environment; dependencies; note "Done."
   if [ -n "$browser" ]; then
     say "3. Browser"
-    if [ "$os" = Linux ] && have apt-get; then as_root "$python" -m playwright install-deps chromium >/dev/null 2>&1 || note "Some browser libraries could not be installed."; fi
+    if [ "$os" = Linux ] && have apt-get; then
+      # Playwright's own program needs libatomic1, also to install the other libraries. A minimal Debian does not have it.
+      if ! { as_root apt-get update -qq && as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libatomic1 &&
+             as_root "$python" -m playwright install-deps chromium; } >/dev/null 2>&1; then note "Some browser libraries could not be installed."; fi
+    fi
     if "$python" -m playwright install chromium >/dev/null 2>&1; then note "Chromium is ready."; else note "Chromium could not be installed. The agent works without it; try later: .venv/bin/playwright install chromium"; fi
   fi
   say "4. Configuration and data"

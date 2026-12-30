@@ -15,6 +15,7 @@ import urllib.request
 from pathlib import Path
 
 from . import container
+from .browser import DRIVER
 from .config import Config
 from .db import MIGRATIONS, Database
 from .providers import build
@@ -85,15 +86,7 @@ async def checks(cfg: Config) -> list[tuple[str, str, str]]:
     for provider in providers.values():
         await provider.close()
 
-    chromium = False
-    if importlib.util.find_spec("playwright"):
-        from playwright.async_api import async_playwright
-
-        async with async_playwright() as pw:
-            full = Path(pw.chromium.executable_path)  # <browsers>/chromium-<number>/...; the image has only the version without a window
-            chromium = full.exists() or any(any(folder.glob("chromium_headless_shell-*")) for folder in full.parents[1:4])
-    missing = "use the image variant with a browser (docs/DOCKER.md)" if container.inside() else "run: playwright install --with-deps chromium"
-    add("Browser", OK if chromium else WARN, "Chromium is installed" if chromium else missing)
+    add("Browser", *await _browser())
 
     await _discord(cfg, add)
     _mcp(cfg, add)
@@ -115,6 +108,24 @@ async def checks(cfg: Config) -> list[tuple[str, str, str]]:
     if db:
         db.close()
     return out
+
+
+async def _browser() -> tuple[str, str]:
+    if container.inside():
+        missing = "use the image variant with a browser (docs/DOCKER.md)"
+    else:
+        missing = "run: .venv/bin/playwright install --with-deps chromium"
+    if not importlib.util.find_spec("playwright"):
+        return WARN, missing
+    from playwright.async_api import async_playwright
+
+    try:
+        async with async_playwright() as pw:
+            full = Path(pw.chromium.executable_path)  # <browsers>/chromium-<number>/...; the image has only the version without a window
+    except Exception:  # its driver is a program of its own, and says only that the connection closed
+        return WARN, f"Playwright does not start. {DRIVER}, then {missing}"
+    found = full.exists() or any(any(folder.glob("chromium_headless_shell-*")) for folder in full.parents[1:4])
+    return (OK, "Chromium is installed") if found else (WARN, missing)
 
 
 def _mcp(cfg: Config, add) -> None:
