@@ -389,9 +389,8 @@ def register(reg: Registry) -> None:
         if chain[1:]:
             text += "\nOverridden: " + "; ".join(f"{json.dumps(c['value'])} from {c['level']} ({c['note']})" for c in chain[1:])
         if path == "routing.default":
-            last = app.db.one("SELECT provider, model, reason FROM routing_history WHERE task_id=? ORDER BY id DESC LIMIT 1", (ctx.task_id,))
             text += "\nauto means the policy for the kind of work decides (providers/routing.yaml)."
-            text += f"\nLast choice in this task: {last['provider']}/{last['model']}, because {last['reason']}" if last else ""
+            text += f"\nYou are running on {ctx.model}."
         return text
 
     @reg.tool("switch_model", "conversations", "Change the model for this conversation, a task, a project, or (owner only) everything. A choice for one scope never changes the others. "

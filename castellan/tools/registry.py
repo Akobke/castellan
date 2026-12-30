@@ -49,6 +49,7 @@ class RunContext:
     question: str = ""  # set by ask_owner; the task waits after the run ends
     delegating: int = 0
     who: Principal = OWNER
+    model: str = ""  # the model that runs now, and why it was chosen
     private: bool = True  # False when other people can read the replies
     started: float = field(default_factory=time.time)
 

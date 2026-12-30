@@ -260,6 +260,8 @@ class Router:
 
         async def call(choice: Choice) -> AgentResult:
             req.model = choice.model.id
+            if req.tools:
+                req.tools.ctx.model = f"{choice.model.ref}, because {choice.reason}"
             # Only the owner's own Claude sessions are resumed; everyone else gets the history they may see.
             req.session_id = session if choice.model.provider == "claude" else None
             return await choice.provider.run_agent(req)

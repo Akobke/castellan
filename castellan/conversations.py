@@ -261,7 +261,8 @@ class Conversations:
         if conv:
             self.event(conv, "decision", id=ident, text=text, reason=reason, author=author)
             self.write(conv)
-            if conv["visibility"] in ("server", "project"):  # a private decision is never announced
+            shared = conv["visibility"] == "server" or conv["visibility"] == "project" and self.db.scalar("SELECT visibility FROM projects WHERE id=?", (conv["project_id"],)) == "shared"
+            if shared:  # a decision from a private place is never announced
                 self.app.notify(text + (f"\n-# {reason}" if reason else ""), title=conv["title"], event="decision")
         return ident
 
