@@ -20,10 +20,14 @@ class Surface:
         """Create the configured categories and channels that are missing. Safe to repeat."""
         raise SurfaceError("no chat platform is connected")
 
-    async def create_thread(self, channel_id: str, name: str, opening: str, member_id: str = "", private: bool = False) -> str:
+    async def create_thread(self, channel_id: str, name: str, opening: str, private: bool = False) -> str:
         raise SurfaceError("no chat platform is connected")
 
     async def create_channel(self, name: str, category: str, topic: str = "", owner_only: bool = False) -> str:
+        raise SurfaceError("no chat platform is connected")
+
+    async def note(self, name: str, text: str, topic: str = "", thread: str = "") -> tuple[str, str]:
+        """Post in a standard channel, or in the thread for a topic. Returns (channel ID, thread ID or "")."""
         raise SurfaceError("no chat platform is connected")
 
     async def manage(self, action: str, channel_id: str, **values) -> str:

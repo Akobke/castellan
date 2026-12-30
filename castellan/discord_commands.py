@@ -19,7 +19,7 @@ def register(bot, tree: app_commands.CommandTree, guild: discord.Object | None =
     app, run = bot.app, bot.commands
 
     async def gate(i: discord.Interaction) -> bool:
-        who = app.access.discord(i.user.id, i.guild_id, i.user.display_name)
+        who = app.access.discord(i.user.id, i.guild_id)
         if who is None:
             bot.refuse(i.user.id, f"command in {i.guild_id or 'direct message'}")
             await i.response.send_message("This agent is not available to you here.", ephemeral=True)
@@ -219,7 +219,7 @@ def register(bot, tree: app_commands.CommandTree, guild: discord.Object | None =
         return app.disable_api_billing(who, actor)
 
     @command("new-channel", "Create a channel, for a project with its own record", owner=True, name="Plain name, e.g. RadioTrack", purpose="What it is for",
-             shared="Members can see it")
+             shared="Off hides it from everyone but you")
     async def new_channel(who, conv, actor, name: str, kind: Literal["project", "research", "ops", "channel"] = "project", purpose: str = "", shared: bool = True):
         made, _ = await workspace.create_place(app, who, name, kind, purpose=purpose, shared=shared)
         return f"Created <#{made['external_id']}>."

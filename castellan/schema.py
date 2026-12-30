@@ -12,10 +12,6 @@ from typing import Any, Callable
 CATEGORIES = ("conversation", "reasoning", "coding", "infrastructure", "research", "image_generation", "image_analysis", "embeddings",
               "classification", "background")
 PROVIDERS = ("claude", "chatgpt", "anthropic", "ollama", "openrouter", "local")
-# What a server member can ever be given. Configuration may narrow this, never widen it.
-MEMBER_GROUPS = ("web", "memory", "conversations", "delegate", "files", "owner", "plan", "tasks", "image", "workspace")
-# A Claude or ChatGPT plan belongs to one person, so "claude" and "chatgpt" can never be listed here.
-MEMBER_PROVIDERS = ("ollama", "openrouter", "anthropic")
 EVENTS = ("task_completed", "task_failed", "task_blocked", "needs_input", "approval", "system", "scheduled", "discovery", "provider", "self_update", "digest", "decision")
 SEVERITIES = ("low", "normal", "high", "critical")
 APPROVABLE = ("delete_channel", "archive_conversation", "archive_project", "self_update", "metered_provider")
@@ -93,6 +89,10 @@ def _layout(value: list) -> str:
     return ""
 
 
+def _channel_name(value: str) -> str:
+    return "" if re.fullmatch(r"[a-z0-9-]{0,90}", value) else "channel names use lowercase letters, digits and hyphens"
+
+
 def _naming(value: dict) -> str:
     for key, pattern in value.items():
         if key not in ("project", "task", "research", "ops", "conversation"):
@@ -143,7 +143,7 @@ LAYOUT = [
     {"category": "GENERAL", "channels": [
         {"name": "general", "topic": "Talk with the agent. Mention it to get its attention."},
         {"name": "quick-questions", "topic": "Short questions. Anything longer moves to a thread."},
-        {"name": "announcements", "topic": "News for everyone."}]},
+        {"name": "announcements", "topic": "News."}]},
     {"category": "PROJECTS", "channels": []},
     {"category": "OPERATIONS", "access": "owner", "channels": [
         {"name": "system-status", "topic": "Health of the agent and its host. Edited in place."},
@@ -151,12 +151,14 @@ LAYOUT = [
         {"name": "alerts", "topic": "Problems and things that need a decision."},
         {"name": "scheduled-jobs", "topic": "The schedule and the last results. Edited in place."}]},
     {"category": "AGENTS", "access": "owner", "channels": [
+        {"name": "thinking", "topic": "What the agent is thinking while it works."},
         {"name": "agent-activity", "topic": "Agents that are running now. Edited in place."},
         {"name": "subagent-reports", "topic": "The latest results of subagents. Edited in place."}]},
     {"category": "KNOWLEDGE", "channels": [
         {"name": "research", "topic": "Research threads."},
-        {"name": "notes", "topic": "Notes worth keeping."},
-        {"name": "decisions", "topic": "Decisions made in shared conversations."}]},
+        {"name": "notes", "topic": "Notes worth keeping, one thread per topic."},
+        {"name": "ideas", "topic": "Ideas and suggestions, one thread per topic."},
+        {"name": "decisions", "topic": "Decisions and their reasons."}]},
     {"category": "ARCHIVE", "channels": []},
 ]
 PAGES = ("status", "board", "jobs", "agents", "reports")
@@ -167,15 +169,8 @@ _ROWS: dict[str, list[tuple]] = {
         ("agent.workspace", "", "Folder the agent works in. Empty means the workspace folder inside the data folder."),
     ],
     "security/access-control.yaml": [
-        ("access.owner_id", 0, "Your Discord user ID. Only this account can use direct messages and owner functions.", {"check": _identifier}),
-        ("access.members_enabled", True, "Let members of the configured server use the agent."),
-        ("access.member_tools", ["web", "memory", "conversations", "delegate", "files", "owner", "plan", "tasks", "workspace"],
-         "Tool groups for server members. Host access, skills, the browser, scheduling and settings can never be added.", {"check": _subset(MEMBER_GROUPS)}),
-        ("access.member_providers", ["ollama", "openrouter"],
-         "Providers that work for server members. Your Claude plan is never used for them: Anthropic's terms limit it to you. "
-         "Adding anthropic lets them use API billing once you have enabled it.", {"check": _subset(MEMBER_PROVIDERS)}),
-        ("access.member_max_tasks", 2, "Unfinished tasks a member may have at once."),
-        ("access.member_daily_requests", 60, "Messages and tasks a member may send per day."),
+        ("access.owner_id", 0, "The Discord user ID of your main account. Messages from the agent go there.", {"check": _identifier}),
+        ("access.accounts", [], "IDs of your other Discord accounts. Each has the same full access as the main one, including this machine, so list only accounts that are yours.", {"check": _ids}),
     ],
     "security/policies.yaml": [
         ("approvals.required", ["delete_channel", "archive_project", "self_update", "metered_provider"],
@@ -236,6 +231,7 @@ _ROWS: dict[str, list[tuple]] = {
     "discord/discord.yaml": [
         ("discord.enabled", True, "Connect to Discord."),
         ("discord.guild_id", 0, "ID of the agent's own server. Every other server is ignored.", {"check": _identifier}),
+        ("discord.private_server", True, "Only you read this server, so the agent uses your private memory, notes and decisions there. Turn it off if other people can read the channels."),
         ("discord.channel_ids", [], "Limit the agent to these channels and their threads. Empty means the whole server.", {"check": _ids}),
         ("discord.open_channel_ids", [], "Channels where every message is for the agent, without a mention.", {"check": _ids}),
         ("discord.respond_to_mentions", True, "Answer when mentioned."),
@@ -243,16 +239,16 @@ _ROWS: dict[str, list[tuple]] = {
         ("discord.respond_in_threads", True, "Answer every message in threads the agent opened."),
         ("discord.prefix", "", "Also answer messages that start with this text, for example !c. Empty turns it off."),
         ("discord.task_threads", True, "Give each background task started in a server channel its own thread."),
-        ("discord.private_member_threads", True, "Threads for members' tasks are private to them."),
         ("discord.stream_interval_s", 1.5, "Seconds between edits while an answer is being written.", {"low": 1}),
         ("discord.max_attachment_mb", 25, "Largest attachment that is read.", {"low": 1, "high": 500}),
         ("discord.presence", True, "Show what the agent is doing in its Discord status."),
     ],
     "discord/workspace.yaml": [
-        ("workspace.layout", LAYOUT, "Categories and channels created by /setup. access: owner hides a channel from members. Existing channels are never duplicated.",
+        ("workspace.layout", LAYOUT, "Categories and channels created by /setup. access: owner hides a channel from everyone but your accounts. Existing channels are never duplicated.",
          {"check": _layout}),
         ("workspace.live_pages", {"system-status": "status", "task-activity": "board", "scheduled-jobs": "jobs", "agent-activity": "agents", "subagent-reports": "reports"},
-         "Channels in which one message is kept up to date: status, board, jobs, agents or reports. Skipped while members can see the channel.", {"free": True, "check": _pages}),
+         "Channels in which one message is kept up to date: status, board, jobs, agents or reports. Without discord.private_server, only in channels hidden from others.", {"free": True, "check": _pages}),
+        ("workspace.thinking_channel", "thinking", "Channel in which you can follow what the agent is thinking while it works. Empty turns it off.", {"check": _channel_name}),
         ("workspace.projects_category", "PROJECTS", "Category for project channels."),
         ("workspace.archive_category", "ARCHIVE", "Category for archived project channels."),
         ("workspace.naming", {"project": "project-{slug}", "task": "task-{slug}", "research": "research-{slug}", "ops": "ops-{slug}", "conversation": "{slug}"},
@@ -292,6 +288,8 @@ _ROWS: dict[str, list[tuple]] = {
         ("memory.workflow_repeat_threshold", 3, "Similar tasks needed before the agent writes a skill.", {"low": 2}),
         ("conversations.summarize_after_messages", 8, "Update a conversation's record after this many new messages.", {"low": 2}),
         ("conversations.summarize_idle_minutes", 15, "Also update it once the conversation has been quiet this long.", {"low": 1}),
+        ("conversations.compact_idle_minutes", 30, "After this long without a message a chat is shortened: the next answer gets the summary and the last messages, not everything. 0 turns it off."),
+        ("conversations.compact_keep_messages", 6, "Messages kept word for word when a chat is shortened.", {"low": 2, "high": 40}),
         ("conversations.recall_limit", 3, "Related earlier conversations added to a prompt at most."),
         ("conversations.archive_task_threads_hours", 48, "Archive the thread of a finished task after this time. 0 turns it off."),
         ("conversations.inactive_days", 30, "Suggest archiving conversations and projects that are quiet this long. 0 turns it off."),
@@ -347,6 +345,9 @@ _ROWS: dict[str, list[tuple]] = {
 SETTINGS: dict[str, Setting] = {
     row[0]: Setting(row[0], row[1], file, row[2], **(row[3] if len(row) > 3 else {})) for file, rows in _ROWS.items() for row in rows}
 FILES = tuple(_ROWS)
+# Settings of earlier versions. Files that still have them stay valid; the values do nothing.
+RETIRED = {"access.members_enabled", "access.member_tools", "access.member_providers", "access.member_max_tasks", "access.member_daily_requests",
+           "discord.private_member_threads"}
 
 
 def problem_with(setting: Setting, value: Any) -> str:

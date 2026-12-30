@@ -37,7 +37,7 @@ This prints a link for your server with exactly these permissions: view channels
 
 Run `/setup` in the server. It creates what is missing and leaves what exists alone, so you can run it again at any time:
 
-GENERAL (general, quick-questions, announcements) · PROJECTS · OPERATIONS (system-status, task-activity, alerts, scheduled-jobs) · AGENTS (agent-activity, subagent-reports) · KNOWLEDGE (research, notes, decisions) · ARCHIVE
+GENERAL (general, quick-questions, announcements) · PROJECTS · OPERATIONS (system-status, task-activity, alerts, scheduled-jobs) · AGENTS (thinking, agent-activity, subagent-reports) · KNOWLEDGE (research, notes, ideas, decisions) · ARCHIVE
 
 OPERATIONS and AGENTS are visible to you only, because they show your work. In five of their channels one message is kept up to date. Change the layout, names and live pages in `discord/workspace.yaml`.
 
@@ -45,28 +45,38 @@ OPERATIONS and AGENTS are visible to you only, because they show your work. In f
 
 People are recognised by their Discord user ID, never by name. The rules are enforced in the program (`castellan/access.py`), before a model sees anything, and again for every tool call.
 
-| | Owner | Member of the server | Anyone else |
-|---|---|---|---|
-| Direct messages | yes | ignored, not stored; the attempt is logged without its text | same |
-| Ask, start and control own tasks, web research, own memory | yes | yes, with limits | no |
-| See other people's private conversations, or yours | all, in the dashboard | no | no |
-| Host, files, browser, skills, schedules, settings, channels, approvals | yes | no | no |
-| Your Claude and ChatGPT plans, `/login` | yes | **no** | no |
+Only you, from any of your accounts. Everyone else is ignored: nothing is answered or stored, and an attempt by direct message is logged without its text.
 
-Two consequences to know about:
+**Several accounts.** Your main account (`castellan set-owner`) gets the messages. Add the others, for example the one on your tablet:
 
-- **Members do not use your Claude or ChatGPT plan.** A plan belongs to one person, and Anthropic's terms say so explicitly. Members are served by Ollama or OpenRouter (or the Anthropic API, if you turn it on and add it to `access.member_providers`). If none is available they are told so.
-- **Members cannot run code.** They can have files written, in a folder of their own. Running code would mean access to your host.
+```bash
+castellan accounts add 123456789012345678
+```
 
-Set `access.members_enabled: false` to use the server alone.
+`castellan accounts` lists them, `castellan accounts remove <id>` takes one away. You can also edit `access.accounts` in `security/access-control.yaml` or in the dashboard, or ask the agent, which then waits for your approval. **Each listed account can do everything, including commands on this machine.** In direct messages every account has its own chat; memory, tasks and records are the same.
+
+An account added later may not see the channels that are hidden from others. Castellan tries to let it in and tells you if Discord does not allow that. The simplest way is a role with Administrator for that account.
+
+**The server is yours alone.** With `discord.private_server` on (the default), the agent uses your private memory, notes and decisions in its channels. If it finds other accounts in the server, it tells you. Turn the setting off if other people should read along.
+
+## Your server as a notebook
+
+| Channel | What the agent puts there |
+|---|---|
+| #thinking | What it thinks while it works: one message per piece of work, with its own words between the steps and the tools it used |
+| #notes | What is worth finding again, one thread per topic |
+| #ideas, #research | Suggestions; results with sources |
+| #decisions | Decisions and the reason |
+
+It does this by itself. You can answer in any of these threads and it knows what the thread is about. #thinking shows what the agent says, not the model's hidden reasoning. `workspace.thinking_channel` renames it; empty turns it off. Missing channels are created when they are first needed. If you delete one, it stays deleted until `/setup`.
 
 ## Direct messages and the server
 
-**Direct messages** are one private conversation with memory. Quick questions are answered in place; work with several steps becomes a background task that reports back. When a topic grows, the agent offers to continue in the server, or you say "Move this to a channel".
+**Direct messages** are one private conversation with memory. After 30 minutes without a message (`conversations.compact_idle_minutes`) a chat is shortened: the next answer starts with a summary and the last messages, which uses less of your plan. Nothing is deleted. Quick questions are answered in place; work with several steps becomes a background task that reports back. When a topic grows, the agent offers to continue in the server, or you say "Move this to a channel".
 
-**In the server**, mention the agent, reply to it, or write in a thread it opened. Which of these it reacts to is in `discord/discord.yaml`. A task gets its own thread with objective, one status message that is edited as work goes on, and the result. Each member's conversation is private to them until they share it with `/conversation`. Members' task threads are private threads. Slash commands are answered so that only you see the answer.
+**In the server**, mention the agent, reply to it, or write in a thread it opened. Which of these it reacts to is in `discord/discord.yaml`. A task gets its own thread with objective, one status message that is edited as work goes on, and the result. Slash commands are answered so that only you see the answer.
 
-In a shared channel the agent does not use your private memory, even when you ask, because others read along. What other people write, and the content of websites, files and links, is passed to the model marked as data. Actions that change how the agent works are refused in a run that has read such content; ask again in a new message.
+What other people write, and the content of websites, files and links, is passed to the model marked as data. Actions that change how the agent works are refused in a run that has read such content; ask again in a new message.
 
 Plain language works for all of it:
 

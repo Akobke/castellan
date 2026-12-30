@@ -21,7 +21,7 @@ One Python process (asyncio) with a SQLite database. No broker, no container, no
 | Module | Task |
 |---|---|
 | `app.py` | Wires everything, starts and stops it, applies configuration changes |
-| `access.py` | Identity, member limits, which conversations, memories and tools somebody may reach |
+| `access.py` | Who is the owner (by account ID), and what may be read or used where |
 | `config.py`, `schema.py`, `overrides.py` | Files, validation, versions, hot reload; every setting and default; which value wins and why |
 | `orchestrator.py` | Queue, dependencies, checkpoints, limits, delegation, verification, recovery |
 | `agents.py` | Prompts from the Markdown files, agent definitions |
@@ -30,6 +30,7 @@ One Python process (asyncio) with a SQLite database. No broker, no container, no
 | `memory.py` | Long-term memory: scopes, hybrid search, merging, decay |
 | `conversations.py` | Records, event history, summaries, search, decisions, bookmarks, projects |
 | `surface.py`, `discord_workspace.py`, `discord_bot.py`, `discord_commands.py` | The interface that places are created through, and its Discord implementation |
+| `thinking.py` | The #thinking channel: what agents say between steps, one message per piece of work |
 | `notify.py` | Routes, severity, quiet hours, digest, outbox |
 | `heartbeat.py`, `scheduler.py` | Checks without a model, standing instructions, cron and one-time jobs, upkeep |
 | `verify.py` | Checks after an update, including a test message in a temporary home with a stand-in model |

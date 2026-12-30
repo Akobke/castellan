@@ -129,8 +129,3 @@ async def test_claude_comes_first_and_sessions_stay_with_their_provider(make_app
     await wait_state(app, app.receive(conv, "and now")["id"], "completed")
     call = app.providers["chatgpt"].calls[-1]
     assert call.session_id is None and any("hello again" in m["content"] for m in call.messages)  # the history instead of Claude's session
-
-
-def test_a_plan_is_never_for_members(make_app):
-    from castellan.schema import MEMBER_PROVIDERS
-    assert not {"claude", "chatgpt"} & set(MEMBER_PROVIDERS)

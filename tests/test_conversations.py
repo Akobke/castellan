@@ -9,7 +9,7 @@ import pytest
 from castellan import backup
 from castellan.access import OWNER, Denied, Principal
 from castellan.tools import workspace
-from tests.conftest import FakeProvider
+from tests.conftest import FakeProvider, wait_state
 
 ANN = Principal("member", "222222222222222222", "Ann")
 
@@ -81,6 +81,7 @@ async def test_project_overview_and_what_a_shared_one_reveals(app):
 
 @pytest.mark.parametrize("visibility,shared,announced", [("server", False, True), ("private", True, False), ("project", True, True), ("project", False, False)])
 async def test_only_decisions_from_shared_places_are_announced(app, visibility, shared, announced):
+    app.configure({"discord.private_server": False}, "test")
     project = app.projects.create("P", OWNER, "", shared)
     conv = app.conversations.open("discord", "30", "c", "channel", "owner", visibility)
     app.projects.assign(project, conv)
@@ -150,13 +151,77 @@ async def test_the_agent_cannot_change_protected_settings(app):
     results = []
 
     async def model(req):
-        for path, value in (("access.members_enabled", False), ("approvals.required", []), ("overrides.locked", []), ("agent.name", "Beacon")):
+        for path, value in (("access.accounts", [222222222222222222]), ("approvals.required", []), ("overrides.locked", []), ("agent.name", "Beacon")):
             results.append((path, (await req.tools.call("settings", {"path": path, "value": value})).ok))
         results.append(("why", (await req.tools.call("explain_setting", {})).text))
         return "ok"
     app.providers["claude"].handler = model
-    from tests.conftest import wait_state
     await wait_state(app, app.receive(conv, "change things")["id"], "completed", "failed")
     done = dict(results)
-    assert not done["access.members_enabled"] and not done["approvals.required"] and done["agent.name"] and app.cfg.get("agent.name") == "Beacon"
-    assert app.cfg.get("access.members_enabled") is True and "claude/default" in done["why"]
+    assert not done["access.accounts"] and not done["approvals.required"] and done["agent.name"] and app.cfg.get("agent.name") == "Beacon"
+    assert app.cfg.get("access.accounts") == [] and "claude/default" in done["why"]
+
+
+# Shortening quiet chats
+def quiet(app, conv, minutes=60):
+    app.db.update("conversations", {"id": conv["id"]}, updated=time.time() - minutes * 60)
+
+
+async def test_a_quiet_chat_continues_from_its_summary(app):
+    app.configure({"conversations.compact_keep_messages": 2}, "test")
+    conv = app.conversation("discord", "900")
+    for i in range(5):
+        talk(app, conv, f"question {i}", f"answer {i}")
+    app.db.update("conversations", {"id": conv["id"]}, provider_session="s1", session_synced=99)
+    assert await app.conversations.compact() == 0  # still in use
+    quiet(app, conv)
+    assert await app.conversations.compact() == 1
+    now = app.conversations.get(conv["id"])
+    assert now["provider_session"] is None and now["summary"] and now["summarized_to"] >= now["compacted_to"] > 0
+    quiet(app, conv)
+    assert await app.conversations.compact() == 0  # once is enough
+    calls = app.providers["claude"].calls
+    await wait_state(app, app.receive(now, "and now?")["id"], "completed", "failed")
+    call = next(c for c in reversed(calls) if "and now?" in str(c.messages) and not c.schema)
+    sent = str(call.messages)
+    assert call.session_id is None and "question 4" in sent and "answer 4" in sent and "question 3" not in sent and now["summary"][:40] in sent
+    assert app.db.scalar("SELECT COUNT(*) FROM messages WHERE conversation_id=? AND content LIKE 'question%'", (conv["id"],)) == 5  # nothing is deleted
+
+
+async def test_a_chat_is_not_shortened_without_a_summary_or_while_it_is_used(app):
+    from castellan.providers.base import ProviderError
+
+    conv = app.conversation("discord", "900")
+    for i in range(6):
+        talk(app, conv, f"question {i}", f"answer {i}")
+    app.db.update("conversations", {"id": conv["id"]}, provider_session="s1")
+    quiet(app, conv)
+    normal = app.providers["claude"].handler
+
+    def broken(req):
+        raise ProviderError("rate_limited", "limit")
+    app.providers["claude"].handler = app.providers["ollama"].handler = broken
+    assert await app.conversations.compact() == 0 and app.conversations.get(conv["id"])["provider_session"] == "s1"
+
+    def interrupted(req):  # a message arrives while the summary is written
+        app.conversations.message(conv, "user", "wait, one more thing")
+        return normal(req)
+    app.router._health.clear()
+    app.providers["claude"].handler = app.providers["ollama"].handler = interrupted
+    assert await app.conversations.compact() == 0 and app.conversations.get(conv["id"])["provider_session"] == "s1"
+    app.configure({"conversations.compact_idle_minutes": 0}, "test")
+    quiet(app, conv)
+    assert await app.conversations.compact() == 0
+
+
+async def test_starting_over_brings_no_summary_back(app):
+    app.configure({"conversations.compact_keep_messages": 2}, "test")
+    conv = app.conversation("discord", "900")
+    for i in range(4):
+        talk(app, conv, f"question {i}", f"answer {i}")
+    quiet(app, conv)
+    await app.conversations.compact()
+    app.reset_conversation(app.conversations.get(conv["id"]))
+    await wait_state(app, app.receive(app.conversations.get(conv["id"]), "fresh")["id"], "completed", "failed")
+    call = next(c for c in reversed(app.providers["claude"].calls) if "fresh" in str(c.messages) and not c.schema)
+    assert "summary of the earlier conversation" not in str(call.messages) and "question" not in str(call.messages)

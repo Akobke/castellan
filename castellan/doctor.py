@@ -129,11 +129,13 @@ async def _discord(cfg: Config, add) -> None:
     except Exception as exc:
         add("Discord token", FAIL, f"check failed: {exc}")
         return
-    try:
-        person = await asyncio.to_thread(ask, f"users/{owner}")
-        add("Discord owner", OK if not person.get("bot") else FAIL, f"{owner} is {person['username']}; only this account can use direct messages and owner commands")
-    except Exception:
-        add("Discord owner", FAIL, f"{owner} is not a Discord user")
+    for ident in dict.fromkeys([owner, *cfg.get("access.accounts")]):
+        what = "Discord owner" if ident == owner else "Discord account"
+        try:
+            person = await asyncio.to_thread(ask, f"users/{ident}")
+            add(what, OK if not person.get("bot") else FAIL, f"{ident} is {person['username']}, with full access")
+        except Exception:
+            add(what, FAIL, f"{ident} is not a Discord user")
     if not guild:
         add("Discord server", WARN, "discord.guild_id is not set; only your direct messages work")
         return

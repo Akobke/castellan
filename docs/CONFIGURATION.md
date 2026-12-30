@@ -26,7 +26,7 @@ Edit a file, use **Settings** in the dashboard, run `castellan config set <setti
 
 ## Which value wins
 
-1. Rules in the program: who is the owner, what members can never do, API billing only after your confirmation. No file, prompt or message changes these.
+1. Rules in the program: who is the owner, API billing only after your confirmation. No file, prompt or message changes these.
 2. Settings you list in `overrides.locked`: nothing below may differ.
 3. The most specific choice: this task > the agent's file > the main task > this conversation > the project.
 4. Your files.
@@ -36,7 +36,7 @@ The model, planning, checking, progress level and a few other settings can be ov
 
 ## Personality and instructions
 
-`agent/personality.md` is how the agent sounds, `behavior.md` how it works, `instructions.md` what it should always know about you. They are plain Markdown, and system-prompt.md puts them together. They cannot grant permissions. `instructions.md` is used only for you, never for members.
+`agent/personality.md` is how the agent sounds, `behavior.md` how it works, `instructions.md` what it should always know about you. They are plain Markdown, and system-prompt.md puts them together. They cannot grant permissions.
 
 ## Adding an agent
 
@@ -72,7 +72,6 @@ instructions: |
 Tool groups: `host`, `web`, `browser`, `memory`, `conversations`, `skill`, `skills`, `delegate`, `tasks`, `schedule`, `owner`, `image`, `self`, `plan`, `files`, `workspace`, `settings`.
 <!-- end -->
 
-For members the tool groups are limited to those in `access.member_tools`, whatever the agent's file says.
 
 ## All settings
 
@@ -88,12 +87,8 @@ For members the tool groups are limited to those in `access.member_tools`, whate
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `access.owner_id` | `0` | Your Discord user ID. Only this account can use direct messages and owner functions. |
-| `access.members_enabled` | `true` | Let members of the configured server use the agent. |
-| `access.member_tools` | see `castellan config get access.member_tools` | Tool groups for server members. Host access, skills, the browser, scheduling and settings can never be added. |
-| `access.member_providers` | `["ollama", "openrouter"]` | Providers that work for server members. Your Claude plan is never used for them: Anthropic's terms limit it to you. Adding anthropic lets them use API billing once you have enabled it. |
-| `access.member_max_tasks` | `2` | Unfinished tasks a member may have at once. |
-| `access.member_daily_requests` | `60` | Messages and tasks a member may send per day. |
+| `access.owner_id` | `0` | The Discord user ID of your main account. Messages from the agent go there. |
+| `access.accounts` | `[]` | IDs of your other Discord accounts. Each has the same full access as the main one, including this machine, so list only accounts that are yours. |
 
 ### security/policies.yaml
 
@@ -157,6 +152,7 @@ For members the tool groups are limited to those in `access.member_tools`, whate
 |---|---|---|
 | `discord.enabled` | `true` | Connect to Discord. |
 | `discord.guild_id` | `0` | ID of the agent's own server. Every other server is ignored. |
+| `discord.private_server` | `true` | Only you read this server, so the agent uses your private memory, notes and decisions there. Turn it off if other people can read the channels. |
 | `discord.channel_ids` | `[]` | Limit the agent to these channels and their threads. Empty means the whole server. |
 | `discord.open_channel_ids` | `[]` | Channels where every message is for the agent, without a mention. |
 | `discord.respond_to_mentions` | `true` | Answer when mentioned. |
@@ -164,7 +160,6 @@ For members the tool groups are limited to those in `access.member_tools`, whate
 | `discord.respond_in_threads` | `true` | Answer every message in threads the agent opened. |
 | `discord.prefix` | `""` | Also answer messages that start with this text, for example !c. Empty turns it off. |
 | `discord.task_threads` | `true` | Give each background task started in a server channel its own thread. |
-| `discord.private_member_threads` | `true` | Threads for members' tasks are private to them. |
 | `discord.stream_interval_s` | `1.5` | Seconds between edits while an answer is being written. |
 | `discord.max_attachment_mb` | `25` | Largest attachment that is read. |
 | `discord.presence` | `true` | Show what the agent is doing in its Discord status. |
@@ -173,8 +168,9 @@ For members the tool groups are limited to those in `access.member_tools`, whate
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `workspace.layout` | see `castellan config get workspace.layout` | Categories and channels created by /setup. access: owner hides a channel from members. Existing channels are never duplicated. |
-| `workspace.live_pages` | see `castellan config get workspace.live_pages` | Channels in which one message is kept up to date: status, board, jobs, agents or reports. Skipped while members can see the channel. |
+| `workspace.layout` | see `castellan config get workspace.layout` | Categories and channels created by /setup. access: owner hides a channel from everyone but your accounts. Existing channels are never duplicated. |
+| `workspace.live_pages` | see `castellan config get workspace.live_pages` | Channels in which one message is kept up to date: status, board, jobs, agents or reports. Without discord.private_server, only in channels hidden from others. |
+| `workspace.thinking_channel` | `"thinking"` | Channel in which you can follow what the agent is thinking while it works. Empty turns it off. |
 | `workspace.projects_category` | `"PROJECTS"` | Category for project channels. |
 | `workspace.archive_category` | `"ARCHIVE"` | Category for archived project channels. |
 | `workspace.naming` | see `castellan config get workspace.naming` | Names of new channels and threads. |
@@ -216,6 +212,8 @@ For members the tool groups are limited to those in `access.member_tools`, whate
 | `memory.workflow_repeat_threshold` | `3` | Similar tasks needed before the agent writes a skill. |
 | `conversations.summarize_after_messages` | `8` | Update a conversation's record after this many new messages. |
 | `conversations.summarize_idle_minutes` | `15` | Also update it once the conversation has been quiet this long. |
+| `conversations.compact_idle_minutes` | `30` | After this long without a message a chat is shortened: the next answer gets the summary and the last messages, not everything. 0 turns it off. |
+| `conversations.compact_keep_messages` | `6` | Messages kept word for word when a chat is shortened. |
 | `conversations.recall_limit` | `3` | Related earlier conversations added to a prompt at most. |
 | `conversations.archive_task_threads_hours` | `48` | Archive the thread of a finished task after this time. 0 turns it off. |
 | `conversations.inactive_days` | `30` | Suggest archiving conversations and projects that are quiet this long. 0 turns it off. |

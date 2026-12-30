@@ -194,8 +194,7 @@ class Router:
                 return Choice(model, provider, f"{category}: {why}{skipped}", considered, switched)
         detail = "; ".join(f"{c['model']}: {c['rejected']}" for c in considered[:6]) or "no policy configured"
         kind = first_problem.kind if first_problem and first_problem.kind else "capability"
-        text = f"No usable model for {category} ({detail})" if who.owner else \
-            "No model is available for server members right now. The owner can enable Ollama or OpenRouter for them."
+        text = f"No usable model for {category} ({detail})"
         error = ProviderError(kind, text, first_problem.reset_at if first_problem else None)
         error.provider = first if first_problem else ""
         error.alternatives = [c["model"] for c in considered if c.get("approvable")]

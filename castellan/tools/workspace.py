@@ -9,6 +9,7 @@ import time
 import zipfile
 from pathlib import Path
 
+from .. import log
 from ..access import Principal
 from ..conversations import slugify, when
 from ..providers.base import ProviderError
@@ -19,7 +20,7 @@ from .registry import Registry, RunContext, ToolResult, params, safe_name
 # Settings the agent may not change for anyone. The owner edits them in the files or the dashboard.
 PROTECTED = ("access.", "approvals.", "anthropic.", "overrides.", "self_update.", "dashboard.", "discord.guild_id", "discord.enabled",
              "claude.allow_usage_credits", "claude.command", "openrouter.enabled", "openrouter.daily_limit_usd", "openrouter.monthly_limit_usd",
-             "openrouter.allowed_models", "openrouter.url", "ollama.url")
+             "openrouter.allowed_models", "openrouter.url", "ollama.url", "discord.private_server")
 
 
 # Not even by a request: a wrong click would lock the owner out or could cost money.
@@ -143,7 +144,7 @@ async def continue_in_thread(app, who: Principal, conv: dict, title: str, openin
     if channel_id and not who.owner:
         raise ValueError("only the owner can choose another channel")
     name = app.channel_name("conversation", title)
-    ident = await app.surface.create_thread(channel, name, opening, member_id=who.id, private=private)
+    ident = await app.surface.create_thread(channel, name, opening, private=private)
     visibility = "private" if private or (conv["visibility"] == "private" and not who.owner) else "server" if conv["visibility"] == "private" else conv["visibility"]
     new = app.conversations.open("discord", ident, title[:120], "thread", who.key, visibility, conv["guild_id"] or str(app.cfg.get("discord.guild_id")), channel,
                                  conv["project_id"] if visibility != "server" else None, opening[:500])
@@ -284,6 +285,27 @@ def register(reg: Registry) -> None:
         rows = ctx.app.conversations.decisions(ctx.who, ctx.private, found, query)
         return "\n".join(f"{when(d['created'])[:10]} {d['content']}{' because ' + d['reason'] if d['reason'] else ''} (in {d['conversation'] or d['conversation_id']})" for d in rows) or "No decisions found"
 
+    @reg.tool("note", "conversations", "Write something down in the owner's Discord server, where both of you can find it again. channel: notes (findings, how-tos, facts about a "
+              "system), research (results with their sources), ideas (suggestions, things to try) or another text channel by name. Give a `topic`: everything on one topic is collected in "
+              "one thread, so use the topic's earlier wording. The text must stand alone. No credentials.",
+              params(["text"], text="The note, in Markdown", channel="Channel name, default notes", topic="Short topic, e.g. Backup server"), owner_only=True, once=True)
+    async def note(ctx, text, channel="notes", topic=""):
+        app, name, topic = ctx.app, channel.strip().lstrip("#").lower(), topic.strip()[:90]
+        if not text.strip():
+            return ToolResult("The note is empty", ok=False)
+        if name in (*app.cfg.get("workspace.live_pages"), app.cfg.get("workspace.thinking_channel")):
+            return ToolResult(f"#{name} is filled automatically. Choose another channel.", ok=False)
+        known = app.db.one("SELECT external_id FROM conversations WHERE channel='discord' AND kind='thread' AND status<>'removed' AND lower(title)=lower(?) AND objective=?",
+                           (topic, f"Notes in #{name}")) if topic else None
+        place, thread = await app.surface.note(name, log.redact(text), topic, known["external_id"] if known else "")
+        guild = str(app.cfg.get("discord.guild_id"))
+        if thread:
+            conv = app.conversations.open("discord", thread, topic, "thread", guild_id=guild, parent_channel=place, objective=f"Notes in #{name}")
+        else:
+            conv = app.conversations.open("discord", place if app.conversations.find("discord", place) else f"{place}:owner", f"#{name}", "channel", guild_id=guild)
+        app.conversations.message(conv, "assistant", text, "agent", task_id=ctx.task["root_id"])
+        return f"Written down in <#{thread or place}> ({app.surface.link(conv)})"
+
     @reg.tool("bookmark", "conversations", "Save a bookmark to this conversation, or list this person's bookmarks (leave note out).", params(note="What to remember", link="Optional URL"))
     async def bookmark(ctx, note="", link=""):
         if note:
@@ -294,7 +316,7 @@ def register(reg: Registry) -> None:
               "add_conversation (put this conversation into the project).",
               params(["operation"], operation={"type": "string", "enum": ["list", "show", "create", "update", "summarize", "add_conversation"]}, project="Project ID or name",
                      purpose="What it is for", state="Where it stands", architecture="Design and structure", issues=STR_LIST, next_steps=STR_LIST,
-                     shared={"type": "boolean", "description": "Server members may see it"}))
+                     shared={"type": "boolean", "description": "Others may see it"}))
     async def project(ctx, operation, project="", shared=None, **fields):
         app, who = ctx.app, ctx.who
         if operation == "list":
@@ -336,7 +358,7 @@ def register(reg: Registry) -> None:
 
     @reg.tool("create_channel", "workspace", "Create a channel in the server. kind=project also creates the project record. Only for topics that will continue; otherwise use a thread.",
               params(["name"], name="Plain name, e.g. RadioTrack", kind={"type": "string", "enum": ["project", "research", "ops", "channel"]}, purpose="What it is for",
-                     category="Category name", shared={"type": "boolean", "description": "Members can see it (default true)"}), owner_only=True, once=True)
+                     category="Category name", shared={"type": "boolean", "description": "False hides it from everyone but the owner (default true)"}), owner_only=True, once=True)
     async def create_channel(ctx, name, kind="project", purpose="", category="", shared=True):
         conv, made = await create_place(ctx.app, ctx.who, name, kind, purpose=purpose, shared=shared, category=category)
         return f"Created <#{conv['external_id']}> (conversation {conv['id']}{', project ' + made['id'] if made else ''})"

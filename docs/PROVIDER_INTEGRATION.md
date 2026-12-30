@@ -9,7 +9,7 @@ Castellan runs the official Claude Code CLI (`claude -p`) with your own sign-in.
 - [Agent SDK and `claude -p` with a Claude plan](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan): this use counts against the plan's normal limits. A change to separate credits, announced for June 2026, was paused.
 - [Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance): the sign-in is for ordinary use by the subscriber. Products may not offer the Claude.ai sign-in or route other people's requests through it.
 
-So: Castellan never reads, copies or stores the login. Requests from **other server members never use your plan**. You run your own copy on your own machine. Running it around the clock is still subject to what Anthropic considers ordinary use; if you want to be careful, set lower limits in `tasks/tasks.yaml`.
+So: Castellan never reads, copies or stores the login. It answers **only you**, so nobody else uses your plan. You run your own copy on your own machine. Running it around the clock is still subject to what Anthropic considers ordinary use; if you want to be careful, set lower limits in `tasks/tasks.yaml`.
 
 Each of these has a gap by itself, so all are in place to keep usage off API billing:
 
@@ -28,7 +28,7 @@ Shown usage is what the CLI reports: tokens, and the share of the limit once it 
 Castellan runs OpenAI's official Codex CLI (`codex exec`), signed in with your ChatGPT plan. It is used when Claude cannot be, or when you choose it: `/model chatgpt`. Without Codex installed, it is skipped.
 
 - Install: `./install.sh` offers it, or see [github.com/openai/codex](https://github.com/openai/codex).
-- OpenAI documents `codex exec` for scripts and recommends API keys for automation. We found no rule against using a personal plan this way, and none that promises it. Other server members never use your plan.
+- OpenAI documents `codex exec` for scripts and recommends API keys for automation. We found no rule against using a personal plan this way, and none that promises it. Nobody but you is served.
 - Only a ChatGPT sign-in is accepted. If Codex is signed in with an API key or a plan billed by use, Castellan refuses to run it. API keys are not passed on.
 - **Credits:** Codex can continue on credits you bought when the plan's included use is spent. Castellan reads the limits before a run and every two minutes during it, and stops at 97% if your account has credits (`chatgpt.stop_at_utilization`). This is a check at intervals, not a guarantee: a very fast run can pass the line. `chatgpt.allow_credits: true` permits it. Without credits on the account, nothing extra can be charged.
 - Codex's own shell, file and other tools are switched off and its sandbox is read-only. It works through Castellan's tools, like every model.
@@ -58,7 +58,7 @@ Billed per token to a Console account, separately from the plan. It is used only
 
 ## Ollama
 
-Found at `http://127.0.0.1:11434`. What a model can do is read from Ollama. Free, local, and the usual choice for server members.
+Found at `http://127.0.0.1:11434`. What a model can do is read from Ollama. Free, local.
 
 ## Choosing
 
