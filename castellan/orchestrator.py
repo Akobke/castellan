@@ -555,8 +555,9 @@ class Orchestrator:
         self._announce(task, task["result"])
 
     async def _plan(self, task: dict, category: str, context: str) -> dict:
-        prompt = (f"{context}\nPlan this objective. Give 1 to 8 concrete steps and success criteria that someone else could check on the "
-                  f"machine. Do not start the work.\n\nObjective:\n{task['objective']}\n{self._files_note(task)}")
+        prompt = (f"{context}\nPlan this objective. Give 1 to 8 concrete steps and 1 to 5 success criteria. A criterion is a result the "
+                  f"objective asks for that someone else can see afterwards. Add no requirements of your own, such as how the work must be done. "
+                  f"Do not start the work.\n\nObjective:\n{task['objective']}\n{self._files_note(task)}")
         try:
             result, _, _ = await self.agent(task, task["role"], prompt, "reasoning" if category == "conversation" else category,
                                             schema=PLAN_SCHEMA, tools=False)
@@ -573,7 +574,9 @@ class Orchestrator:
     async def _verify(self, task: dict, category: str) -> dict:
         criteria = "\n".join(f"- {c}" for c in task["plan"].get("success_criteria", []))
         prompt = (f"Objective:\n{task['objective']}\n\nSuccess criteria:\n{criteria}\n\nThe agent's report (unverified):\n{task['result']}\n\n"
-                  "Check whether the objective was achieved. List the evidence you saw and any gaps.")
+                  f"Recorded tool calls of the agent and its subagents (from the system, not from the agent):\n{self._tool_log(task)}\n\n"
+                  "Check whether the objective was achieved. List the evidence you saw. A gap is a part of the objective that you found missing or wrong. "
+                  "Something you merely could not observe is not a gap: mention it in the evidence.")
         try:
             result, model, _ = await self.agent(task, "verifier", prompt, "reasoning", schema=VERDICT_SCHEMA)
             verdict = result.structured
@@ -583,6 +586,10 @@ class Orchestrator:
             if exc.kind != "failed":
                 raise
             return {"achieved": True, "evidence": [], "gaps": [], "note": f"verification was inconclusive: {exc}"}
+
+    def _tool_log(self, task: dict) -> str:
+        rows = self.db.all("SELECT agent, tool, substr(args,1,160) args, ok FROM tool_calls WHERE root_id=? AND agent<>'verifier' ORDER BY id DESC LIMIT 40", (task["root_id"],))
+        return "\n".join(f"- {r['agent']}: {r['tool']} {r['args']} -> {'ok' if r['ok'] else 'failed'}" for r in reversed(rows)) or "- none"
 
     async def _remember_episode(self, task: dict, success: bool) -> None:
         if task["kind"] not in ("task", "scheduled") or not self.cfg.get("memory.enabled"):

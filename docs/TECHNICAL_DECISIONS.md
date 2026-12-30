@@ -1,0 +1,20 @@
+# Technical decisions
+
+| Decision | Why | Cost |
+|---|---|---|
+| One process, SQLite | A home server or small VPS needs no broker. Fewer parts can break. | One machine only |
+| Official Claude Code CLI, not the API | The only supported way to use a Claude plan. No key, no surprise bill. | Starting a run takes a second or two |
+| Castellan's own tools for every model | One place for permissions, logs, limits and injection rules | Claude Code's built-in tools are unused |
+| Members never use the owner's plan | Anthropic's terms | Members need Ollama or OpenRouter |
+| Members cannot run code | Without a separate sandbox it would be host access | "Coding" for members means writing files |
+| Tasks wait at a usage limit by default | Half a task by a weaker model is worse than a later whole one | Configurable per kind of work |
+| A second agent checks results | It finds unfinished work that the first one calls done | About one extra run per task; can be turned off |
+| Configuration in files, state in the database | Files can be edited, compared and copied. State needs transactions. | Two places |
+| Same folders on Linux and macOS | One set of instructions | Not the usual place on macOS |
+| Private memory stays out of shared channels, also for the owner | Others read along | The agent knows less there |
+| A run that has read outside content cannot change settings | Text on a website must not reconfigure the agent | You sometimes repeat a request |
+| No command blocklist for the owner | You asked for full administration. Blocklists are easy to get around and give false safety. | The log is the control: every command, its output and its cause are kept |
+| Built dashboard is committed | Servers need no Node | Build before committing |
+| Name | Anthropic's terms do not allow Claude in product names. A castellan keeps a castle. | |
+
+**What the protection cannot do.** You can give your agent a shell, and a shell can change files, also Castellan's own. Marking outside content as data and refusing sensitive actions after reading it lowers the risk of prompt injection; it does not remove it. Do not store on this machine what the agent must never reach.
