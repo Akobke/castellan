@@ -20,7 +20,7 @@ from .registry import Registry, RunContext, ToolResult, params, safe_name
 # Settings the agent may not change for anyone. The owner edits them in the files or the dashboard.
 PROTECTED = ("access.", "approvals.", "anthropic.", "overrides.", "self_update.", "dashboard.", "discord.guild_id", "discord.enabled",
              "claude.allow_usage_credits", "claude.command", "openrouter.enabled", "openrouter.daily_limit_usd", "openrouter.monthly_limit_usd",
-             "openrouter.allowed_models", "openrouter.url", "ollama.url", "discord.private_server")
+             "openrouter.allowed_models", "openrouter.url", "ollama.url", "discord.private_server", "mcp.")
 
 
 # Not even by a request: a wrong click would lock the owner out or could cost money.
@@ -458,7 +458,14 @@ def register(reg: Registry) -> None:
         if path.startswith(PROTECTED):
             if given["value"] is not None and (problem := problem_with(SETTINGS[path], given["value"])):
                 return ToolResult(f"{path}: {problem}", ok=False)
-            asked = ctx.app.approvals.request("protected_setting", f"Change {path}", f"{exact['help']}\n\nNow: `{json.dumps(exact['value'])}`\nNew: `{json.dumps(given['value'])}`"
+            now, new = exact["value"], given["value"]
+            if path == "mcp.servers":  # only the servers that change, so that a new command cannot hide in a long list
+                new = new or {}
+                now, new = ({k: v for k, v in side.items() if now.get(k) != new.get(k)} for side in (now, new))
+            shown = [json.dumps(v).replace("`", "\\u0060") for v in (now, new)]
+            if sum(map(len, shown)) > 3000:
+                return ToolResult("This change is too long to show in a request. Ask for it in smaller steps, or let the owner make it in the dashboard.", ok=False)
+            asked = ctx.app.approvals.request("protected_setting", f"Change {path}", f"{exact['help']}\n\nNow: `{shown[0]}`\nNew: `{shown[1]}`"
                                               + (" (the default)" if given["value"] is None else ""), {"path": path, "value": given["value"]}, ctx.who.key)
             return ToolResult(f"{path} is protected, so nothing has changed yet. Request {asked['id']} waits for the owner's approval in Discord or in the dashboard.", ok=False)
         ctx.app.configure({path: given["value"]}, f"agent:{ctx.agent}")

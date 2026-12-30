@@ -35,6 +35,7 @@ class Tool:
     group: str
     owner_only: bool = False
     once: bool = False  # repeating the same call after an interruption would act twice
+    outside: str = ""  # where its answers come from, if not from this host: all of them are untrusted, also errors
 
 
 @dataclass
@@ -176,6 +177,8 @@ class ToolSession:
         except Exception as exc:
             logger.warning("tool %s raised", name, exc_info=True)
             result = ToolResult(f"{type(exc).__name__}: {exc}", ok=False)
+        if tool and tool.outside and not result.source:
+            result.source = tool.outside
         ms = int((time.time() - started) * 1000)
         self._store(name, args, result.text, result.ok, ms)
         log.event(logger, "tool call", tool=name, ok=result.ok, ms=ms)

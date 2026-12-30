@@ -8,7 +8,7 @@ agents/    one file per agent: general.yaml researcher.yaml developer.yaml ...
 security/  access-control.yaml policies.yaml
 providers/ providers.yaml routing.yaml
 discord/   discord.yaml workspace.yaml notifications.yaml
-tools/     tools.yaml
+tools/     tools.yaml mcp.yaml
 memory/    memory.yaml
 tasks/     tasks.yaml scheduling.yaml standing-instructions.md
 system/    system.yaml
@@ -69,7 +69,7 @@ instructions: |
 | `memory` | `"full"` | Memory access: none, read or full. |
 | `can_delegate_to` | `["*"]` | Agents it may delegate to when it has the delegate tools. [] means none, "*" means all. |
 
-Tool groups: `host`, `web`, `browser`, `memory`, `conversations`, `skill`, `skills`, `delegate`, `tasks`, `schedule`, `owner`, `image`, `self`, `plan`, `files`, `workspace`, `settings`.
+Tool groups: `host`, `web`, `browser`, `memory`, `conversations`, `skill`, `skills`, `delegate`, `tasks`, `schedule`, `owner`, `image`, `self`, `plan`, `files`, `workspace`, `settings`, `mcp`.
 <!-- end -->
 
 
@@ -197,6 +197,14 @@ Tool groups: `host`, `web`, `browser`, `memory`, `conversations`, `skill`, `skil
 | `browser.enabled` | `true` | Offer the browser tool. |
 | `browser.headless` | `true` | Hide the browser window. |
 | `browser.timeout_ms` | `30000` | Time limit of one browser step. |
+
+### tools/mcp.yaml
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `mcp.servers` | `{}` | Outside MCP servers whose tools agents may use, by name. docs/MCP.md explains the entries. |
+| `mcp.start_timeout_s` | `60` | Time a server gets to start and list its tools. |
+| `mcp.refresh_minutes` | `15` | How often the list of tools is read again, for servers that do not announce changes. 0 never. |
 
 ### memory/memory.yaml
 

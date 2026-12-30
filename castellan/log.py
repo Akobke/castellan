@@ -80,8 +80,10 @@ def setup(log_dir: Path, max_mb: int = 20, console: bool = True) -> None:
         stream = logging.StreamHandler(sys.stderr)
         stream.setFormatter(ConsoleFormatter())
         root.addHandler(stream)
-    for noisy in ("httpx", "httpcore", "uvicorn.access", "discord.gateway", "discord.client", "fastembed"):
+    for noisy in ("httpx", "httpcore", "httpx2", "httpcore2", "uvicorn.access", "discord.gateway", "discord.client", "fastembed"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
+    for quiet in ("mcp", "client"):  # the MCP SDK logs a traceback for every odd line of a server; mcp_client.py reports what matters
+        logging.getLogger(quiet).setLevel(logging.CRITICAL)
 
 
 def get(name: str) -> logging.Logger:

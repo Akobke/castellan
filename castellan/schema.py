@@ -134,6 +134,104 @@ def _weights(value: dict) -> str:
     return "" if set(value) <= keys and all(isinstance(v, (int, float)) for v in value.values()) else f"weights are numbers for {', '.join(sorted(keys))}"
 
 
+# Outside MCP servers (tools/mcp.yaml)
+MCP_SERVER: dict[str, tuple[Any, str]] = {
+    "enabled": (True, "false disconnects the server and removes its tools."),
+    "transport": ("", "stdio starts a program on this machine, http connects to an address (Streamable HTTP). Required."),
+    "command": ("", "stdio: the program to start. It runs with the agent's rights."),
+    "args": ([], "stdio: its arguments."),
+    "env": ({}, "stdio: variables for the program, which otherwise gets only a few such as HOME and PATH. A value is text or {secret: MCP_NAME}."),
+    "url": ("", "http: the address."),
+    "headers": ({}, "http: headers. A value is text, {secret: MCP_NAME}, or {secret: MCP_NAME, prefix: \"Bearer \"}."),
+    "timeout_s": (120, "Time limit of one call."),
+    "allow_tools": ([], "Tools that agents may use, by the server's own names. Empty means none, \"*\" means all."),
+    "deny_tools": ([], "Tools to leave out, even if they are allowed."),
+    "repeatable": ([], "Tools that only look something up, though the server does not say so. Others are not repeated when a task is resumed."),
+}
+SECRET_NAME = re.compile(r"MCP_[A-Z0-9_]{1,40}")
+_CREDENTIAL = re.compile(r"(?i)(^|[_-])(token|secret|passwd|password|key|apikey|credentials?|authorization|cookie|pat)$")
+
+
+def _near(host: str) -> bool:
+    """This machine or the local network, where an address without TLS is usual."""
+    import ipaddress
+
+    try:
+        address = ipaddress.ip_address(host)
+        return address.is_private or address.is_loopback
+    except ValueError:
+        return "." not in host or host.endswith((".local", ".lan", ".internal", ".home.arpa", ".localhost"))
+
+
+def _mcp_value(name: str, value: Any) -> str:
+    """Check one variable or header."""
+    if isinstance(value, dict):
+        if set(value) - {"secret", "prefix"} or not SECRET_NAME.fullmatch(str(value.get("secret", ""))) or not isinstance(value.get("prefix", ""), str):
+            return f"{name} must be text or {{secret: MCP_NAME}}, with capital letters, digits and _"
+        value = value.get("prefix", "")
+    elif not isinstance(value, str):
+        return f"{name} must be text; put numbers and true or false in quotes"
+    elif value and _CREDENTIAL.search(name):
+        return f"{name} looks like a credential; store it with `castellan set-secret MCP_NAME` and write {{secret: MCP_NAME}}"
+    return f"{name} must be one line" if any(ord(c) < 32 for c in value) else ""
+
+
+def _mcp_server(conf: Any) -> str:
+    from urllib.parse import parse_qsl, urlsplit
+
+    if not isinstance(conf, dict):
+        return "needs settings"
+    for key, value in conf.items():
+        if key not in MCP_SERVER:
+            return f"has the unknown setting {key}; choose from {', '.join(MCP_SERVER)}"
+        default = MCP_SERVER[key][0]
+        if isinstance(value, bool) != isinstance(default, bool) or not isinstance(value, (int, float) if isinstance(default, int) else type(default)):
+            return f"{key} has the wrong type"
+        if isinstance(default, list) and not all(isinstance(v, str) for v in value):
+            return f"{key} must be a list of texts; put numbers in quotes"
+    kind = conf.get("transport", "")
+    if kind not in ("stdio", "http"):
+        return "transport must be stdio or http"
+    if not 1 <= conf.get("timeout_s", 120) <= 3600:
+        return "timeout_s must be between 1 and 3600"
+    if wrong := [k for k in (("url", "headers") if kind == "stdio" else ("command", "args", "env")) if conf.get(k)]:
+        return f"{wrong[0]} does not belong to the transport {kind}"
+    for name, value in {**conf.get("env", {}), **conf.get("headers", {})}.items():
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*" if kind == "stdio" else r"[A-Za-z0-9-]+", str(name)):
+            return f"'{name}' is not a possible name"
+        if problem := _mcp_value(name, value):
+            return problem
+    if kind == "stdio":
+        args = conf.get("args", [])
+        for i, arg in enumerate(args):
+            name, _, value = arg.partition("=")
+            if name.startswith("-") and _CREDENTIAL.search(name) and (value or (i + 1 < len(args) and not args[i + 1].startswith("-"))):
+                return f"the argument {name} looks like a credential, which every user of the machine could see; pass it in env as {{secret: MCP_NAME}}"
+        return "" if conf.get("command", "").strip() else "command is missing"
+    try:
+        url = urlsplit(conf.get("url", ""))
+        host = url.hostname or ""
+        url.port  # noqa: B018  (raises for a wrong one)
+    except ValueError:
+        return "url is not an address"
+    if url.scheme not in ("http", "https") or not host:
+        return "url must start with https:// or http://"
+    if url.username or url.password or any(_CREDENTIAL.search(k) for k, _ in parse_qsl(url.query)):
+        return "url contains a credential; send it in headers as {secret: MCP_NAME}"
+    if url.scheme == "http" and not _near(host) and any(isinstance(v, dict) for v in conf.get("headers", {}).values()):
+        return "url must start with https://, because a credential is sent there"
+    return ""
+
+
+def _mcp_servers(value: dict) -> str:
+    for name, conf in value.items():
+        if not re.fullmatch(r"(?=.{1,20}$)[a-z][a-z0-9]*(-[a-z0-9]+)*", str(name)):
+            return f"'{name}': server names have up to 20 lowercase letters, digits and single hyphens"
+        if problem := _mcp_server(conf):
+            return f"{name}: {problem}"
+    return ""
+
+
 def _pages(value: dict) -> str:
     wrong = [v for v in value.values() if v not in PAGES]
     return f"has unknown pages: {', '.join(map(str, wrong))}" if wrong else ""
@@ -276,6 +374,11 @@ _ROWS: dict[str, list[tuple]] = {
         ("browser.headless", True, "Hide the browser window."),
         ("browser.timeout_ms", 30000, "Time limit of one browser step.", {"low": 1000}),
     ],
+    "tools/mcp.yaml": [
+        ("mcp.servers", {}, "Outside MCP servers whose tools agents may use, by name. docs/MCP.md explains the entries.", {"free": True, "check": _mcp_servers}),
+        ("mcp.start_timeout_s", 60, "Time a server gets to start and list its tools.", {"low": 1, "high": 600}),
+        ("mcp.refresh_minutes", 15, "How often the list of tools is read again, for servers that do not announce changes. 0 never.", {"low": 0}),
+    ],
     "memory/memory.yaml": [
         ("memory.enabled", True, "Use long-term memory."),
         ("memory.retrieve_limit", 8, "Memories added to a prompt at most.", {"low": 1}),
@@ -388,7 +491,7 @@ AGENT_KEYS: dict[str, tuple[Any, str]] = {
     "can_delegate_to": (["*"], "Agents it may delegate to when it has the delegate tools. [] means none, \"*\" means all."),
 }
 TOOL_GROUPS = ("host", "web", "browser", "memory", "conversations", "skill", "skills", "delegate", "tasks", "schedule", "owner", "image", "self", "plan",
-               "files", "workspace", "settings")
+               "files", "workspace", "settings", "mcp")
 
 
 def agent_problems(name: str, data: Any) -> list[str]:

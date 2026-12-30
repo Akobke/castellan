@@ -189,6 +189,12 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE conversations ADD COLUMN compacted_to INTEGER NOT NULL DEFAULT 0;
     """,
+    # 4: what the tools of outside MCP servers looked like, so that a later change is noticed
+    """
+    CREATE TABLE mcp_tools (
+      server TEXT NOT NULL, tool TEXT NOT NULL, fingerprint TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+      first_seen REAL NOT NULL, changed REAL, PRIMARY KEY(server, tool));
+    """,
 ]
 
 

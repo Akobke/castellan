@@ -23,7 +23,7 @@ from typing import Any
 
 import yaml
 
-from .schema import AGENT_KEYS, FILES, PROMPT_FILES, RETIRED, SETTINGS, agent_problems, problem_with, prompt_problems
+from .schema import AGENT_KEYS, FILES, PROMPT_FILES, RETIRED, SECRET_NAME, SETTINGS, agent_problems, problem_with, prompt_problems
 
 DEFAULT_FILES = Path(__file__).parent / "defaults"
 SECRET_KEYS = ("DISCORD_TOKEN", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "DASHBOARD_PASSWORD_HASH")
@@ -62,24 +62,43 @@ def locations(home: Path | None = None) -> tuple[Path, Path, Path]:
 
 
 class Secrets:
-    """An env file with mode 0600. The process environment wins, so systemd credentials work too."""
+    """An env file with mode 0600. The process environment wins, so systemd credentials work too.
+
+    Besides the fixed names there are secrets for outside MCP servers, called MCP_<NAME>."""
 
     def __init__(self, path: Path):
         self.path = path
-        self._values: dict[str, str] = {}
-        if path.exists():
-            for line in path.read_text().splitlines():
+        self.reload()
+
+    def reload(self) -> None:
+        """Read the file again; `castellan set-secret` may have changed it."""
+        self._stamp, self._values = self._mtime(), {}
+        if self.path.exists():
+            for line in self.path.read_text().splitlines():
                 line = line.strip()
                 if line and not line.startswith("#") and "=" in line:
                     key, value = line.split("=", 1)
                     self._values[key.strip()] = value.strip().strip("'\"")
 
+    def _mtime(self) -> int:
+        return self.path.stat().st_mtime_ns if self.path.exists() else 0
+
+    def changed(self) -> bool:
+        return self._mtime() != self._stamp
+
+    def names(self) -> list[str]:
+        """The fixed names and every stored secret of an MCP server."""
+        found = {k.removeprefix("CASTELLAN_") for k in (*self._values, *os.environ) if k.startswith("CASTELLAN_MCP_")}
+        return [*SECRET_KEYS, *sorted(n for n in found if SECRET_NAME.fullmatch(n) and self.get(n))]
+
     def get(self, key: str) -> str:
         return os.environ.get(f"CASTELLAN_{key}") or self._values.get(f"CASTELLAN_{key}", "")
 
     def set(self, key: str, value: str) -> None:
-        if key not in SECRET_KEYS:
-            raise ValueError(f"unknown secret {key}")
+        if key not in SECRET_KEYS and not SECRET_NAME.fullmatch(key):
+            raise ValueError(f"unknown secret {key}; use {', '.join(k for k in SECRET_KEYS if k != 'DASHBOARD_PASSWORD_HASH')}, or MCP_<NAME> for an MCP server")
+        if key.startswith("MCP_") and 0 < len(value) < 8:
+            raise ValueError("this is too short to be a credential, and too short to be recognized and kept out of logs")
         if any(c in value for c in "\r\n"):
             raise ValueError("secrets cannot contain newlines")
         full = f"CASTELLAN_{key}"
@@ -93,7 +112,7 @@ class Secrets:
         _write(self.path, "\n".join(lines) + "\n")
 
     def values(self) -> list[str]:
-        return [v for v in (self.get(k) for k in SECRET_KEYS) if v]
+        return [v for v in (self.get(k) for k in self.names()) if v]
 
 
 def _write(path: Path, text: str) -> None:
