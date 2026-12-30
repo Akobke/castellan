@@ -11,7 +11,7 @@ import pytest
 from castellan import service
 
 ROOT = Path(__file__).resolve().parent.parent
-SCRIPTS = [ROOT / n for n in ("install.sh", "uninstall.sh", "update.sh", "scripts/run.sh", "scripts/castellan.sh", "scripts/env.sh")]
+SCRIPTS = [ROOT / n for n in ("get.sh", "install.sh", "uninstall.sh", "update.sh", "scripts/run.sh", "scripts/castellan.sh", "scripts/env.sh")]
 
 
 def run(*cmd, cwd=None, env=None, ok=True, stdin=subprocess.DEVNULL):
