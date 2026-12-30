@@ -9,12 +9,10 @@ A self-hosted agent that keeps your server: it answers on Discord, runs long tas
 Linux (Debian and Ubuntu first; others with systemd should work) or macOS. You need Git, a Claude plan (Pro or higher) or Ollama, and `sudo` for the service on Linux.
 
 ```bash
-git clone https://github.com/Akobke/castellan.git
+curl -fsSL https://raw.githubusercontent.com/Akobke/castellan/main/get.sh | bash
 ```
 
-```bash
-cd castellan && ./install.sh
-```
+This downloads the program to `~/castellan` (`CASTELLAN_DIR` changes that) and runs `install.sh` there. Running it again updates it. To read everything first, clone the repository and run `./install.sh` yourself.
 
 The installer gets a private Python when the system's is too old, sets up the browser, offers to install and sign in to Claude Code and Codex, asks for a dashboard password and Discord, installs the service (systemd or launchd) and checks everything. Run it as the user the agent should be. For root tasks the agent uses `sudo`, so give that user passwordless `sudo` only if it should administer the whole machine.
 

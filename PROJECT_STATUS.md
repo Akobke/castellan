@@ -1,6 +1,6 @@
 # Project status
 
-30 December 2026. Version 0.1.0, private repository. All planned parts are built. What has been checked, and how, is listed here; what has not is listed below it.
+30 December 2026. Version 0.1.0. All planned parts are built. What has been checked, and how, is listed here; what has not is listed below it.
 
 ## Checked
 

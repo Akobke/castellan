@@ -3,7 +3,7 @@
 ## For you
 
 1. Create the Discord bot and a server: [docs/DISCORD.md](docs/DISCORD.md), about ten minutes.
-2. Run `./install.sh` on the machine it should live on.
+2. Run the install command from the [README](README.md#install) on the machine it should live on.
 3. Run `/setup` in the server, then send a direct message.
    For ChatGPT: install Codex, turn on device code sign-in in ChatGPT under Settings > Security, then `/login provider: chatgpt`.
 4. Read `agent/personality.md` and `agent/instructions.md` in the configuration folder and make them yours.
