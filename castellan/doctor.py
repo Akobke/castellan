@@ -1,0 +1,132 @@
+"""`castellan doctor`: checks everything the agent depends on and says how to fix what is missing."""
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import json
+import os
+import platform
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import urllib.request
+
+from .config import Config
+from .db import MIGRATIONS, Database
+from .providers import build
+
+MIN_CLAUDE = (2, 1, 259)  # first version with --permission-prompts
+OK, WARN, FAIL = "ok", "warn", "fail"
+
+
+def _service() -> tuple[str, str]:
+    if platform.system() == "Darwin":
+        done = subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/com.castellan.agent"], capture_output=True, text=True)
+        return (OK, "launchd agent is loaded") if done.returncode == 0 else (WARN, "launchd agent is not installed (run ./install.sh)")
+    if not shutil.which("systemctl"):
+        return WARN, "systemd was not found"
+    state = subprocess.run(["systemctl", "is-active", "castellan"], capture_output=True, text=True).stdout.strip()
+    return (OK, "systemd service is active") if state == "active" else (WARN, f"systemd service is {state or 'not installed'}")
+
+
+async def checks(cfg: Config) -> list[tuple[str, str, str]]:
+    out: list[tuple[str, str, str]] = []
+
+    def add(name: str, status: str, detail: str) -> None:
+        out.append((name, status, detail))
+
+    add("Python", OK if sys.version_info >= (3, 11) else FAIL, platform.python_version())
+    for tool, need in (("git", FAIL), ("bash", FAIL), ("node", WARN), ("docker", WARN)):
+        add(tool, OK if shutil.which(tool) else need, shutil.which(tool) or ("required" if need == FAIL else "optional, not found"))
+
+    writable = cfg.home.exists() and os.access(cfg.home, os.W_OK)
+    add("Home directory", OK if writable else FAIL, f"{cfg.home}{'' if writable else ' is missing or not writable (run castellan init)'}")
+    env = cfg.home / ".env"
+    if env.exists():
+        mode = env.stat().st_mode & 0o777
+        add("Secrets file", OK if mode & 0o077 == 0 else FAIL, f"mode {mode:o}{'' if mode & 0o077 == 0 else f'; run chmod 600 {env}'}")
+    db = None
+    if cfg.db_path.exists():
+        try:
+            db = Database(cfg.db_path)
+            version, state = db.scalar("PRAGMA user_version"), db.scalar("PRAGMA quick_check")
+            cfg.set_overrides(db.setting("config.overrides", {}))
+            add("Database", OK if state == "ok" and version == len(MIGRATIONS) else FAIL, f"schema v{version}, integrity {state}")
+        except sqlite3.Error as exc:
+            add("Database", FAIL, str(exc))
+    else:
+        add("Database", FAIL, "not initialized (run castellan init)")
+
+    providers = build(cfg, db)
+    claude = providers["claude"]
+    binary = claude.binary()
+    if binary:
+        text = subprocess.run([binary, "--version"], capture_output=True, text=True, env=claude.env()).stdout
+        found = tuple(map(int, m.groups())) if (m := re.search(r"(\d+)\.(\d+)\.(\d+)", text)) else (0,)
+        add("Claude Code CLI", OK if found >= MIN_CLAUDE else FAIL, f"{text.strip()}{'' if found >= MIN_CLAUDE else '; run claude update'}")
+    present = sorted(k for k in os.environ if k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"))
+    add("API billing guard", OK, f"{', '.join(present)} set in this shell; Castellan removes it before calling Claude" if present else "no API credentials in the environment")
+    ready = False
+    for name, provider in providers.items():
+        if name in ("claude", "ollama") and not cfg.get(f"{name}.enabled"):
+            add(f"Provider {name}", WARN, "disabled")
+            continue
+        health = await provider.health()
+        ready = ready or (health.ok and name in ("claude", "ollama", "openrouter"))
+        add(f"Provider {name}", OK if health.ok else FAIL if name == "claude" else WARN, health.detail)
+    add("Usable model", OK if ready else FAIL, "yes" if ready else "no provider can answer; sign in to Claude or start Ollama")
+    for provider in providers.values():
+        await provider.close()
+
+    chromium = False
+    if importlib.util.find_spec("playwright"):
+        from playwright.async_api import async_playwright
+
+        async with async_playwright() as pw:
+            chromium = os.path.exists(pw.chromium.executable_path)
+    add("Browser", OK if chromium else WARN, "Chromium is installed" if chromium else "run: playwright install --with-deps chromium")
+
+    token, owners = cfg.secrets.get("DISCORD_TOKEN"), cfg.get("discord.owner_ids")
+    if token and owners:
+        def ask():
+            request = urllib.request.Request("https://discord.com/api/v10/users/@me", headers={"Authorization": f"Bot {token}", "User-Agent": "DiscordBot (castellan, 0.1)"})
+            with urllib.request.urlopen(request, timeout=10) as response:
+                return json.load(response)["username"]
+
+        try:
+            add("Discord", OK, f"token valid for {await asyncio.to_thread(ask)}, {len(owners)} owner(s)")
+        except Exception as exc:
+            add("Discord", FAIL, f"token check failed: {exc}")
+    else:
+        add("Discord", WARN, "not configured: " + ("bot token missing" if not token else "owner id missing"))
+
+    if not cfg.secrets.get("DASHBOARD_PASSWORD_HASH"):
+        add("Dashboard password", FAIL, "run castellan set-password")
+    host, port = cfg.get("dashboard.host"), cfg.get("dashboard.port")
+
+    def probe():
+        with urllib.request.urlopen(f"http://{'127.0.0.1' if host == '0.0.0.0' else host}:{port}/api/session", timeout=5) as response:
+            return response.status
+
+    try:
+        await asyncio.to_thread(probe)
+        add("Dashboard", OK, f"answering on http://{host}:{port}")
+    except Exception:
+        add("Dashboard", WARN, f"not answering on http://{host}:{port} (is the service running?)")
+    add("Service", *_service())
+    if db:
+        db.close()
+    return out
+
+
+def run(cfg: Config, as_json: bool = False) -> int:
+    results = asyncio.run(checks(cfg))
+    if as_json:
+        print(json.dumps([{"check": n, "status": s, "detail": d} for n, s, d in results], indent=2))
+    else:
+        marks = {OK: "\033[32m✓\033[0m", WARN: "\033[33m!\033[0m", FAIL: "\033[31m✗\033[0m"}
+        for name, status, detail in results:
+            print(f" {marks[status]} {name:<20} {detail}")
+    return 1 if any(s == FAIL for _, s, _ in results) else 0
