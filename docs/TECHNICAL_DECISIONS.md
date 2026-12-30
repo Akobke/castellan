@@ -20,6 +20,9 @@
 | No command blocklist for the owner | You asked for full administration. Blocklists are easy to get around and give false safety. | The log is the control: every command, its output and its cause are kept |
 | Protected settings by request, not by the agent | Plain words are enough, but the decision is a button only the owner can press | One more step |
 | Built dashboard is committed | Servers need no Node | Build before committing |
+| Claude Code and Codex are not in the container image | Anthropic's conditions for shipping Claude Code; smaller image, and you control their updates | One command after the first start |
+| In a container the image sets the dashboard's address, not the configuration | A configuration moved elsewhere must not open its dashboard to the network | `dashboard.host` has no effect there |
+| A backup before every database upgrade | Older versions cannot read a newer database | The first start after some updates takes longer |
 | Name | Anthropic's terms do not allow Claude in product names. A castellan keeps a castle. | |
 
 **What the protection cannot do.** You can give your agent a shell, and a shell can change files, also Castellan's own. Marking outside content as data and refusing sensitive actions after reading it lowers the risk of prompt injection; it does not remove it. Do not store on this machine what the agent must never reach.

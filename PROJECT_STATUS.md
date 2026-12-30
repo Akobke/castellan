@@ -20,6 +20,8 @@
 | Outside MCP servers: both transports, crash and reconnect, a server that hangs at the start, allowed and denied tools, marking as outside content, secrets, changes while running, changed tools | Automated tests with a stand-in program (the older protocol) and a local HTTP server made with the official package (the newest protocol) |
 | Installer on macOS | Real run in a separate home folder, without the launchd service |
 | Linux: tests, installer as a normal user and as root, systemd service, restart after a crash, uninstall, web browser tool with a real Chromium | GitHub Actions on Ubuntu 22.04 and 24.04, Python 3.11 and 3.13, 30 December 2026 |
+| Container image, with and without a browser | `docker/check.sh` with the real Compose file on arm64, and the plain one on amd64 by emulation: first start, password, sign-in, `castellan verify`, a chat with a stand-in for Ollama and without Claude Code, crash, restart on request, replaced container, database upgrade and going back. The real Claude Code and Codex were installed into the volume and were still there in a new container |
+| Release of the image | The script that names and joins the images, against a local registry |
 | Update, undoing a broken update, uninstall | Automated tests with a real Git repository in a temporary folder and a running agent; systemd is played by a script, Discord is not connected |
 | The test suite on a machine where Castellan is installed | Run as root and as a normal user with `sudo` in a container, with a dummy unit file and a `systemctl` that only writes down its calls: there were none. The suite of 30 December 2026 had stopped a live service this way |
 | A second copy of Castellan does not update, remove or replace the service of the first | Automated tests; on macOS with a real launchd file, but without loading it |
@@ -36,6 +38,9 @@
 | Anthropic API billing with a real key | No key, and it costs money | Only if you want it |
 | Ollama answering in a full run | Its models were listed during the work, but the server was not running at the end | `castellan task "..." --model ollama/qwen3:8b` |
 | The launchd service on macOS | It would have changed the owner's own machine | `./install.sh` |
+| Signing in to Claude or ChatGPT inside a container | Only the owner can sign in. Claude's program showed its link there | The commands in [docs/DOCKER.md](docs/DOCKER.md) |
+| The image check and release on GitHub | Nothing was pushed | A pull request, then a version tag |
+| The browser image on amd64 | Checked on arm64 only | The same pull request |
 | Weeks of continuous operation, reboots of a real server | Time | |
 
 ## Known limits
@@ -50,5 +55,6 @@
 - Skills are written by the agent or by you, or installed from a source you name. Skills from outside stay switched off until you enable them.
 - Scheduled and heartbeat tasks run in one pass, without the independent check.
 - Outside MCP servers: tools only, no sign-in through a browser. A program started as a server has the agent's rights.
+- A container looks after itself only. It has no root rights inside and does not undo a bad update by itself.
 - The macOS service runs while you are logged in.
 - One machine, one owner. PostgreSQL is prepared for in the design, not built.

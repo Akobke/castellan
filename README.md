@@ -16,6 +16,8 @@ This downloads the program to `~/castellan` (`CASTELLAN_DIR` changes that) and r
 
 The installer gets a private Python when the system's is too old, sets up the browser, offers to install and sign in to Claude Code and Codex, asks for a dashboard password and Discord, installs the service (systemd or launchd) and checks everything. Run it as the user the agent should be. For root tasks the agent uses `sudo`, so give that user passwordless `sudo` only if it should administer the whole machine.
 
+**In a container instead:** `docker compose up -d` in a copy of this repository, then [docs/DOCKER.md](docs/DOCKER.md). A container looks after itself only. For an agent that administers the whole server, use the installation above.
+
 | Command | What it does |
 |---|---|
 | `./install.sh --check` | Says what is present and missing. Changes nothing. |
@@ -53,9 +55,9 @@ To move them, copy [.env.example](.env.example) to `.env`.
 
 ## Documents
 
-- [Discord](docs/DISCORD.md) · [Configuration](docs/CONFIGURATION.md) · [Providers and billing](docs/PROVIDER_INTEGRATION.md) · [Outside MCP servers](docs/MCP.md)
+- [Discord](docs/DISCORD.md) · [Configuration](docs/CONFIGURATION.md) · [Providers and billing](docs/PROVIDER_INTEGRATION.md) · [Outside MCP servers](docs/MCP.md) · [Docker](docs/DOCKER.md)
 - [Architecture](docs/ARCHITECTURE.md) · [Technical decisions](docs/TECHNICAL_DECISIONS.md) · [Implementation plan](docs/IMPLEMENTATION_PLAN.md)
-- [Project status](PROJECT_STATUS.md), including what is not verified · [Next steps](NEXT_STEPS.md)
+- [Changes](CHANGELOG.md) · [Project status](PROJECT_STATUS.md), including what is not verified · [Next steps](NEXT_STEPS.md)
 
 ## Develop
 

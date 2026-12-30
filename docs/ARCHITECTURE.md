@@ -1,6 +1,6 @@
 # Architecture
 
-One Python process (asyncio) with a SQLite database. No broker, no container, no second service to keep alive.
+One Python process (asyncio) with a SQLite database. No broker and no second service to keep alive.
 
 ```
  Discord        Dashboard (React)      Command line
@@ -37,6 +37,7 @@ One Python process (asyncio) with a SQLite database. No broker, no container, no
 | `mcp.py` | Lends Castellan's tools to the Claude and Codex programs |
 | `mcp_client.py` | The other direction: connects to outside MCP servers and puts their tools in the registry, one task per server |
 | `tools/manage.py`, `skills_builtin/castellan/` | Looking at and changing Castellan in plain words |
+| `container.py`, `Dockerfile`, `compose.yaml`, `docker/` | What differs in a container; the image, its check and its release |
 | `selfdev.py`, `scripts/bootguard.py` | Self-updates in a worktree, tests, approval, rollback |
 | `web/` | API and the built dashboard |
 
