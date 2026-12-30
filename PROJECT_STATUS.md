@@ -16,14 +16,13 @@
 | Signing in from Discord and the dashboard | Both real programs were started, gave their link or code, and Claude's refused a wrong code. The rest: automated tests with stand-ins |
 | Dashboard | Every page looked at in a browser on desktop width, partly with example data, and measured for overflow at phone width; file editor tried with a wrong and a right change |
 | Installer on macOS | Real run in a separate home folder, without the launchd service |
+| Linux: tests, installer as a normal user and as root, systemd service, restart after a crash, uninstall, web browser tool with a real Chromium | GitHub Actions on Ubuntu 22.04 and 24.04, Python 3.11 and 3.13, 30 December 2026 |
 | Update, undoing a broken update, uninstall | Automated tests with a real Git repository in a temporary folder |
 
 ## Not checked
 
 | Part | Why | What it takes |
 |---|---|---|
-| **Linux**: tests, installer, systemd service, restart after a crash | The GitHub Actions run that does this on Ubuntu 22.04 and 24.04 was still waiting for a machine | See the Actions page of the repository; fix what it reports before relying on a Linux server |
-| The web browser tool with a real Chromium | Not installed on the development machine; the same GitHub run covers it | As above |
 | A real Discord server | No bot token was available | [docs/DISCORD.md](docs/DISCORD.md), then `castellan doctor` |
 | ChatGPT with a real account, and a completed sign-in through the bot for either plan | Only the owner can sign in | `/login provider: chatgpt`, then `/model chatgpt` and a question |
 | A real usage limit of the Claude plan | It cannot be triggered on purpose | It will show in the first busy week |
