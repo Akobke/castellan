@@ -1,0 +1,7 @@
+# The variant with a web browser: docker compose -f compose.yaml -f compose.browser.yaml up -d
+services:
+  castellan:
+    image: ghcr.io/akobke/castellan:${CASTELLAN_VERSION:-latest}-browser
+    build:
+      target: browser
+    shm_size: 1gb  # Chromium runs out of the usual 64 MB

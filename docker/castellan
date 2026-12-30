@@ -1,0 +1,12 @@
+#!/bin/sh
+# Start script of the container image, and the command `castellan` inside it. Sets the folders itself, because programs that the agent
+# starts do not get its environment.
+set -eu
+# shellcheck disable=SC1091  # written when the image is built
+. /opt/castellan/docker/image.env
+export CASTELLAN_CONTAINER=1 CASTELLAN_SERVICE=1 CASTELLAN_HOME=/data/castellan HOME=/data/home PYTHONPATH=/opt/castellan
+if ! mkdir -p "$CASTELLAN_HOME" "$HOME/.local/bin" 2>/dev/null || [ ! -w "$CASTELLAN_HOME" ] || [ ! -w "$HOME" ]; then
+  echo "error: /data is not writable for the user $(id -u). For a folder of the host, run: sudo chown -R $(id -u):$(id -g) <folder>" >&2
+  exit 1
+fi
+exec python -P -m castellan "$@"

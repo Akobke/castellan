@@ -1,0 +1,21 @@
+# Castellan in a container. docs/DOCKER.md explains setup, updates and going back.
+services:
+  castellan:
+    # Takes the published image, or builds it from this folder if there is none. To stay on one version, write CASTELLAN_VERSION=0.1.0 to .env.
+    image: ghcr.io/akobke/castellan:${CASTELLAN_VERSION:-latest}
+    build:
+      context: .
+      target: plain
+    restart: unless-stopped  # the agent also ends itself when it wants to be started again
+    stop_grace_period: 60s   # running work is written down first
+    ports:
+      - "127.0.0.1:8787:8787"  # this machine only; the dashboard has a password, but no encryption
+    volumes:
+      - data:/data  # configuration, database, credentials and the sign-ins of Claude Code and Codex
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  data:
+    name: castellan-data  # the same one, whatever this folder is called
