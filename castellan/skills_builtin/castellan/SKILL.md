@@ -94,7 +94,7 @@ On the machine Castellan runs on.
 
 **In a container** (`inspect_castellan` status says so): you look after the container, not the host. There is no `sudo`, and only the folder /data stays when the container is replaced. The owner updates on the host with `docker compose pull && docker compose up -d`, and puts `docker compose exec castellan` in front of the commands above. `./update.sh` and changing the program are off.
 
-**Update** (normal installation): `./update.sh` in the program folder. It makes a backup, checks the new version and goes back by itself if anything fails. **Undo the last update:** `./update.sh --rollback` there; messages, memories and settings stay.
+**Update** (normal installation): `./update.sh` in the program folder. It makes a backup, checks the new version and goes back by itself if anything fails. **Undo the last update:** `./update.sh --rollback` there. Messages and memories stay. Settings changed since the update may go back too; the newer files are kept in a folder ending in `failed-update-` and a number.
 
 ## How it works
 

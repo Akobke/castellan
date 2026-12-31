@@ -4,7 +4,7 @@
 #   ./install.sh              install, or repair an installation
 #   ./install.sh --check      say what is present and what is missing; changes nothing
 #   ./install.sh --update     back up, update, restart, check; goes back by itself if anything fails
-#   ./install.sh --rollback   undo the last update; messages, memories and settings stay
+#   ./install.sh --rollback   undo the last update; messages and memories stay
 #   ./install.sh --uninstall  remove the service and the program environment; keeps your configuration and data
 #
 # Options: --yes (no questions), --no-service, --no-browser, --no-claude, --purge (with --uninstall: also delete all data)
@@ -359,7 +359,7 @@ rollback() {
   updatable; own_service "Run ./update.sh --rollback there."
   local current; current="$(git rev-parse HEAD)"
   "$python" "$root/scripts/bootguard.py" --check >/dev/null || die "there is no update to undo"
-  ask "Undo the last update? Messages, memories and settings stay." y || return 0
+  ask "Undo the last update? Messages and memories stay. Settings changed since then may go back too; the newer files are kept." y || return 0
   service_stop
   if curl -fsS -m 3 "http://127.0.0.1:$(port)/api/session" >/dev/null 2>&1; then die "the agent is still running; stop it first"; fi
   if ! "$python" "$root/scripts/bootguard.py" --rollback | sed '/^rolled_back$/d' | indent; then service_start; die "the update could not be undone"; fi

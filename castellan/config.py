@@ -27,9 +27,22 @@ from .schema import AGENT_KEYS, FILES, PROMPT_FILES, RETIRED, SECRET_NAME, SETTI
 
 DEFAULT_FILES = Path(__file__).parent / "defaults"
 SECRET_KEYS = ("DISCORD_TOKEN", "TELEGRAM_TOKEN", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "DASHBOARD_PASSWORD_HASH")
-CONFIG_VERSION = 1
+
+
+def _offer_mcp(folder: Path) -> None:
+    """2: agents may use the tools of outside MCP servers. ensure_files does this too, except after an update that was undone and is repeated:
+    then the old files are back, and their record no longer shows that nobody changed them."""
+    for shipped in (DEFAULT_FILES / "agents").glob("*.yaml"):
+        file, text = folder / "agents" / shipped.name, shipped.read_text()
+        if ", mcp]" in text and file.is_file() and file.read_text() == text.replace(", mcp]", "]"):
+            _write(file, text)
+
+
+# Raise the version whenever an older release would refuse a file written by this one: a new setting, tool group or allowed value counts.
+# Undoing an update brings the old configuration back only if this number changed (scripts/bootguard.py).
+CONFIG_VERSION = 2
 # Changes to the file layout between releases: version -> function(folder). Each runs once, after a backup.
-CONFIG_MIGRATIONS: dict[int, Any] = {}
+CONFIG_MIGRATIONS: dict[int, Any] = {2: _offer_mcp}
 _SECRET_LIKE = re.compile(r"sk-(ant|or|proj)-[\w-]{8,}|[MN][A-Za-z\d]{23,}\.[\w-]{6}\.[\w-]{27,}|\b\d{6,12}:[A-Za-z0-9_-]{30,}|\bgh[pousr]_[A-Za-z0-9]{20,}|\bAKIA[0-9A-Z]{16}\b")
 
 

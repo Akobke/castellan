@@ -22,7 +22,7 @@ The installer gets a private Python when the system's is too old, sets up the br
 |---|---|
 | `./install.sh --check` | Says what is present and missing. Changes nothing. |
 | `./update.sh` | Shows what is new, makes a backup and reads it back, updates, restarts, checks. Goes back by itself if anything fails, and keeps messages that arrived meanwhile. |
-| `./update.sh --rollback` | Undoes the last update. Messages, memories and settings stay. |
+| `./update.sh --rollback` | Undoes the last update. Messages and memories stay. Settings stay too, unless the old version could not read them; then it says so and keeps the newer files in a folder next to them. |
 | `castellan verify` | Checks the database, the running service, Discord, Telegram and a test chat with a stand-in model. Costs and posts nothing. |
 | `./uninstall.sh` | Removes service and program. **Keeps your configuration and data.** `--purge` deletes them after you type a confirmation. |
 | `castellan doctor` | Checks every dependency and says how to fix problems. |
