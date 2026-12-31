@@ -63,7 +63,7 @@ export function Tabs<T extends string>({ value, options, onChange, label }: { va
 
 export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => { ref.current?.showModal(); }, []);
+  useEffect(() => { ref.current?.showModal(); ref.current?.querySelector<HTMLElement>("input, textarea, select")?.focus(); }, []);
   return <dialog ref={ref} onClose={onClose} onClick={(e) => { if (e.target === ref.current) ref.current?.close(); }}>
     <div className="dialog"><div className="dialog-head"><h2>{title}</h2><button className="icon" aria-label="Close" onClick={() => ref.current?.close()}>×</button></div>{children}</div>
   </dialog>;
@@ -78,6 +78,13 @@ export const useActions = () => useContext(Feedback);
 export function FeedbackProvider({ children }: { children: ReactNode }) {
   const [notes, setNotes] = useState<{ id: number; text: string; bad: boolean }[]>([]);
   const [question, setQuestion] = useState<{ text: string; confirm: string; answer: (yes: boolean) => void }>();
+  const notesRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { // above an open dialog, which would cover them otherwise
+    const box = notesRef.current;
+    if (!box?.showPopover) return;
+    if (box.matches(":popover-open")) box.hidePopover();
+    if (notes.length) box.showPopover();
+  }, [notes]);
   const note = (text: string, bad = false) => {
     const id = Date.now() + Math.random();
     setNotes((n) => [...n, { id, text, bad }]);
@@ -90,7 +97,7 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
   const settle = (yes: boolean) => { question?.answer(yes); setQuestion(undefined); };
   return <Feedback.Provider value={{ run, ask }}>
     {children}
-    <div className="notes" role="status">{notes.map((n) => <div key={n.id} className={n.bad ? "note bad" : "note"}>{n.text}</div>)}</div>
+    <div className="notes" role="status" ref={notesRef} popover="manual">{notes.map((n) => <div key={n.id} className={n.bad ? "note bad" : "note"}>{n.text}</div>)}</div>
     {question && <Dialog title={question.confirm} onClose={() => settle(false)}><p>{question.text}</p>
       <div className="row end"><button onClick={() => settle(false)}>Keep things as they are</button><button className="danger" onClick={() => settle(true)}>{question.confirm}</button></div></Dialog>}
   </Feedback.Provider>;

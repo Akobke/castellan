@@ -21,6 +21,7 @@
 | Dashboard | Every page looked at in a browser on desktop width, partly with example data, and measured for overflow at phone width; file editor tried with a wrong and a right change |
 | The `castellan` skill | Automated tests: its tools, refusals, approvals, and that every setting, tool and command it names exists. Its text was also tried with the real Claude Code on 30 December 2026 |
 | Outside MCP servers: both transports, crash and reconnect, a server that hangs at the start, allowed and denied tools, marking as outside content, secrets, changes while running, changed tools | Automated tests with a stand-in program (the older protocol) and a local HTTP server made with the official package (the newest protocol) |
+| Other servers over SSH: keys, identity and its change, the three rights, approval, time limits | Automated tests against a real `sshd` on the same machine; the setup command and each kind of rights by hand on a fresh Debian 13. A real model using it, and systems other than Debian, were **not** tried |
 | Installer with the browser on a minimal Debian 13 | Real run as root in a container, without the service; then `castellan doctor` and the browser tests with the real Chromium |
 | Installer on macOS | Real run in a separate home folder, without the launchd service |
 | Linux: tests, installer as a normal user and as root, systemd service, restart after a crash, uninstall, web browser tool with a real Chromium | GitHub Actions on Ubuntu 22.04 and 24.04, Python 3.11 and 3.13, 30 December 2026 |

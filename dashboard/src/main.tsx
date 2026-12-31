@@ -12,6 +12,7 @@ import { Overview } from "./pages/Overview";
 import { ProjectDetail, Projects } from "./pages/Projects";
 import { Schedule } from "./pages/Schedule";
 import { Settings } from "./pages/Settings";
+import { Servers } from "./pages/Servers";
 import { Skills } from "./pages/Skills";
 import { System } from "./pages/System";
 import { TaskDetail, Tasks } from "./pages/Tasks";
@@ -22,7 +23,7 @@ const NAV = [
   ["", "Overview", Overview], ["chat", "Chat", Chat], ["tasks", "Tasks", Tasks],
   ["conversations", "Conversations", Conversations], ["projects", "Projects", Projects],
   ["agents", "Agents", Agents], ["schedule", "Schedule", Schedule], ["models", "Models", Models],
-  ["memory", "Memory", Memory], ["skills", "Skills", Skills], ["system", "System", System],
+  ["memory", "Memory", Memory], ["skills", "Skills", Skills], ["servers", "Servers", Servers], ["system", "System", System],
   ["logs", "Logs", Logs], ["settings", "Settings", Settings],
 ] as const;
 

@@ -56,7 +56,7 @@ To move them, copy [.env.example](.env.example) to `.env`.
 
 ## Documents
 
-- [Discord](docs/DISCORD.md) · [Telegram](docs/TELEGRAM.md) · [Configuration](docs/CONFIGURATION.md) · [Providers and billing](docs/PROVIDER_INTEGRATION.md) · [Outside MCP servers](docs/MCP.md) · [Docker](docs/DOCKER.md)
+- [Discord](docs/DISCORD.md) · [Telegram](docs/TELEGRAM.md) · [Configuration](docs/CONFIGURATION.md) · [Providers and billing](docs/PROVIDER_INTEGRATION.md) · [Outside MCP servers](docs/MCP.md) · [Other servers over SSH](docs/SERVERS.md) · [Docker](docs/DOCKER.md)
 - [Architecture](docs/ARCHITECTURE.md) · [Technical decisions](docs/TECHNICAL_DECISIONS.md) · [Implementation plan](docs/IMPLEMENTATION_PLAN.md)
 - [Changes](CHANGELOG.md) · [Project status](PROJECT_STATUS.md), including what is not verified · [Next steps](NEXT_STEPS.md)
 

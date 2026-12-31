@@ -35,6 +35,7 @@ One Python process (asyncio) with a SQLite database. No broker and no second ser
 | `heartbeat.py`, `scheduler.py` | Checks without a model, standing instructions, cron and one-time jobs, upkeep |
 | `verify.py` | Checks after an update, including a test message in a temporary home with a stand-in model |
 | `mcp.py` | Lends Castellan's tools to the Claude and Codex programs |
+| `servers.py` | Other servers over SSH: keys, identity, rights, and the tools `list_servers` and `server_shell` |
 | `mcp_client.py` | The other direction: connects to outside MCP servers and puts their tools in the registry, one task per server |
 | `tools/manage.py`, `skills_builtin/castellan/` | Looking at and changing Castellan in plain words |
 | `telegram_bot.py`, `telegram_api.py`, `telegram_text.py`, `pairing.py` | Telegram: polling and the private chat, the calls to its API, formatting, and the one-time code |

@@ -8,6 +8,7 @@ The first numbered version, and the first container image.
 
 - **Outside MCP servers:** agents can use the tools of programs and services you name. None is set up at first, and a new server offers nothing until you list its tools. [docs/MCP.md](docs/MCP.md)
 - **Telegram** as a second chat platform, next to Discord or instead of it. Nothing changes until you store a bot token and pair your account. [docs/TELEGRAM.md](docs/TELEGRAM.md)
+- **Other servers over SSH:** one Castellan can look after other machines, each with its own key, a confirmed identity and rights: look only, ask first, or full. None is set up at first. [docs/SERVERS.md](docs/SERVERS.md)
 - **Learning after tasks:** after a larger task, Castellan looks whether it is worth a new skill or a better version of one it wrote, at most three times a day. This uses a little of your plan; `learning.enabled: false` turns it off.
 - **Skills the agent writes from work with outside content wait for your approval.** Until now they were used at once. `learning.approval` changes that.
 - **Approvals decided elsewhere** lose their buttons on Discord and show the outcome. This applies to requests sent after the update.
