@@ -10,6 +10,7 @@ The first numbered version, and the first container image.
 - **Telegram** as a second chat platform, next to Discord or instead of it. Nothing changes until you store a bot token and pair your account. [docs/TELEGRAM.md](docs/TELEGRAM.md)
 - **Approvals decided elsewhere** lose their buttons on Discord and show the outcome. This applies to requests sent after the update.
 - **Container image** for amd64 and arm64, with and without a browser. [docs/DOCKER.md](docs/DOCKER.md)
+- **Undoing this update** (`./update.sh --rollback`) also brings back the configuration from before it, because the version before cannot read the new one. The newer files stay in a folder next to it.
 - **Every upgrade of the database is preceded by a backup** (`before-upgrade-from-v...`), whichever way you update. An older version still refuses a newer database, and now says how to go back.
 - The installer sets up the browser on a minimal Debian too, and `castellan doctor` no longer crashes when the browser cannot start.
 - **Without Discord, notifications no longer pile up.** They are marked as dropped, and are not sent all at once when you set Discord up later. Results and approvals are in the dashboard as before.

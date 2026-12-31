@@ -1,8 +1,9 @@
+import shutil
 import time
 
 import pytest
 
-from castellan.config import Config, ConfigError, locations, read_yaml, set_value, template
+from castellan.config import CONFIG_VERSION, Config, ConfigError, locations, read_yaml, set_value, template
 from castellan.schema import FILES, SETTINGS
 
 
@@ -102,11 +103,35 @@ def test_upgrades_refresh_untouched_files_only(cfg, monkeypatch):
 
 def test_layout_migrations_run_once_after_a_backup(cfg):
     ran = []
-    cfg.migrate_files(2, {2: lambda folder: ran.append(folder)})
-    cfg.migrate_files(2, {2: lambda folder: ran.append(folder)})
-    assert ran == [cfg.config_dir] and list((cfg.home / "backups").glob("config-layout-1-*"))
+    cfg.migrate_files(CONFIG_VERSION + 1, {CONFIG_VERSION + 1: ran.append})
+    cfg.migrate_files(CONFIG_VERSION + 1, {CONFIG_VERSION + 1: ran.append})
+    assert ran == [cfg.config_dir] and list((cfg.home / "backups").glob(f"config-layout-{CONFIG_VERSION}-*"))
     with pytest.raises(RuntimeError, match="newer release"):
-        cfg.migrate_files(1)
+        cfg.migrate_files(CONFIG_VERSION)
+
+
+def test_agents_get_the_mcp_group_also_after_an_undone_update(cfg):
+    """Then the record of shipped files is newer than the files. Edited files stay as they are."""
+    chat, general = (cfg.config_dir / f"agents/{n}.yaml" for n in ("chat", "general"))
+    chat.write_text(chat.read_text().replace(", mcp]", "]"))
+    general.write_text(general.read_text().replace(", mcp]", "]") + "# mine\n")
+    (cfg.config_dir / "VERSION").write_text("1\n")
+    cfg.ensure_files()
+    assert "mcp" not in chat.read_text()  # so the record alone is not enough
+    cfg.migrate_files()
+    assert ", mcp]" in chat.read_text() and "mcp" not in general.read_text()
+
+
+def test_undoing_an_update_brings_back_a_configuration_the_old_version_can_read(cfg, tmp_path):
+    from scripts.bootguard import restore_config
+
+    saved = tmp_path / "saved"
+    shutil.copytree(cfg.config_dir, saved)
+    (saved / "VERSION").write_text("1\n")
+    cfg.save("agent/personality.md", "Changed since the update.")
+    said = restore_config(cfg.config_dir, saved, everything=False)
+    assert "was restored" in said[0] and "Changed since" not in cfg.read("agent/personality.md")
+    assert "Changed since" in (next(tmp_path.rglob("*.failed-update-*")) / "agent/personality.md").read_text()
 
 
 def test_locations_are_separate_and_follow_the_environment(monkeypatch, tmp_path):
