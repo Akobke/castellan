@@ -66,6 +66,11 @@ async def until(check, timeout=15):
             await asyncio.sleep(0.02)
 
 
+def state(app, name):
+    """'' while the server is being replaced, for example after its credential changed."""
+    return app.mcp_client.servers[name].state if name in app.mcp_client.servers else ""
+
+
 async def ready(app, *names):
     await until(lambda: all(n in app.mcp_client.servers and app.mcp_client.servers[n].state == "ready" for n in names))
 
@@ -242,7 +247,7 @@ async def test_a_crash_ends_one_call_and_the_server_comes_back(make_app, fake):
     await ready(app, "one", "two")
     result = await session(app).call("one__crash", {})
     assert not result.ok and "may have happened" in result.text
-    await until(lambda: len(one.seen("start")) == 2 and app.mcp_client.servers["one"].state == "ready")
+    await until(lambda: len(one.seen("start")) == 2 and state(app, "one") == "ready")
     assert (await session(app).call("one__look", {})).ok and len(two.seen("start")) == 1
 
 
@@ -252,7 +257,7 @@ async def test_a_server_that_dies_between_calls_is_noticed(make_app, fake):
     app.configure({"mcp.servers": {"one": one.conf()}}, "test")
     await ready(app, "one")
     os.kill(one.seen("start")[0]["pid"], 9)
-    await until(lambda: len(one.seen("start")) == 2 and app.mcp_client.servers["one"].state == "ready")
+    await until(lambda: len(one.seen("start")) == 2 and state(app, "one") == "ready")
 
 
 async def test_a_server_that_hangs_or_fails_at_the_start_harms_nobody(make_app, fake):
@@ -418,7 +423,7 @@ async def test_a_server_over_http(make_app, http_server):
     await until(lambda: "web__late" in app.registry.tools)
     app.cfg.secrets.set("MCP_WEB", "wrong-credential")
     app.secrets_changed()
-    await until(lambda: app.mcp_client.servers["web"].state == "error")
+    await until(lambda: state(app, "web") == "error")
     assert "wrong-credential" not in app.mcp_client.servers["web"].error
 
 
@@ -443,7 +448,7 @@ async def test_an_http_server_reconnects_after_a_restart(make_app, http_server):
     await http_server.stop()
     assert not (await session(app).call("web__add", {"a": 1, "b": 1})).ok
     await http_server.start()
-    await until(lambda: app.mcp_client.servers["web"].state == "ready" and app.mcp_client.servers["web"]._client)
+    await until(lambda: state(app, "web") == "ready" and app.mcp_client.servers["web"]._client)
     async with asyncio.timeout(15):
         while not (await session(app).call("web__add", {"a": 1, "b": 1})).ok:
             await asyncio.sleep(0.1)
