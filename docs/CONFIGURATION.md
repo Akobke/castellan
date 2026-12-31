@@ -8,7 +8,7 @@ agents/    one file per agent: general.yaml researcher.yaml developer.yaml ...
 security/  access-control.yaml policies.yaml
 providers/ providers.yaml routing.yaml
 discord/   discord.yaml workspace.yaml notifications.yaml
-tools/     tools.yaml mcp.yaml
+tools/     tools.yaml mcp.yaml servers.yaml
 memory/    memory.yaml
 tasks/     tasks.yaml scheduling.yaml standing-instructions.md
 system/    system.yaml
@@ -214,6 +214,13 @@ Tool groups: `host`, `web`, `browser`, `memory`, `conversations`, `skill`, `skil
 | `mcp.servers` | `{}` | Outside MCP servers whose tools agents may use, by name. docs/MCP.md explains the entries. |
 | `mcp.start_timeout_s` | `60` | Time a server gets to start and list its tools. |
 | `mcp.refresh_minutes` | `15` | How often the list of tools is read again, for servers that do not announce changes. 0 never. |
+
+### tools/servers.yaml
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `servers.hosts` | `{}` | Other servers that agents may use over SSH, by name. docs/SERVERS.md explains the entries. |
+| `servers.wait_minutes` | `15` | How long an agent waits for your approval of a command before it goes on without it. |
 
 ### memory/memory.yaml
 

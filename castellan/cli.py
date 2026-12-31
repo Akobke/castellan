@@ -51,6 +51,11 @@ def main(argv: list[str] | None = None) -> None:
     outside = sub.add_parser("mcp", help="outside MCP servers, configured in tools/mcp.yaml").add_subparsers(dest="action", required=True)
     outside.add_parser("list", help="servers, their state and the tools agents get from them")
     outside.add_parser("test", help="connect to one server now and list its tools; starts its program for a moment").add_argument("name")
+    others = sub.add_parser("servers", help="other servers that agents may use over SSH, configured in tools/servers.yaml or the dashboard").add_subparsers(dest="action", required=True)
+    others.add_parser("list", help="servers, their rights and whether they worked")
+    for name, text in (("setup", "print the command to run on that server, which allows Castellan's key"), ("trust", "show the server's fingerprint and confirm it"),
+                       ("test", "connect now and look what the account may do"), ("key", "use a private key of your own, read from standard input")):
+        others.add_parser(name, help=text).add_argument("name")
     pair = sub.add_parser("telegram-pair", help="connect your Telegram account: prints a one-time code to send to the bot")
     pair.add_argument("--remove", action="store_true", help="end the pairing; the bot then answers nobody")
     sub.add_parser("discord-invite", help="print the link that invites the bot with the permissions it needs")
@@ -157,6 +162,8 @@ def _dispatch(args) -> int | None:
             print("Password set.")
         elif args.command == "mcp":
             return _mcp(cfg, args)
+        elif args.command == "servers":
+            return _servers(cfg, db, args)
         elif args.command == "set-secret":
             if args.name not in cfg.secrets.names() and not SECRET_NAME.fullmatch(args.name) or args.name == "DASHBOARD_PASSWORD_HASH":
                 raise ValueError("use DISCORD_TOKEN, TELEGRAM_TOKEN, OPENROUTER_API_KEY, ANTHROPIC_API_KEY, or MCP_<NAME> with capital letters, digits and _ (castellan set-password for the dashboard)")
@@ -229,6 +236,43 @@ def _dispatch(args) -> int | None:
                 print("Restart the service to activate it.")
     finally:
         db.close()
+    return None
+
+
+def _servers(cfg: Config, db: Database, args) -> int | None:
+    from .servers import Servers
+
+    known = Servers(cfg, db)
+    if args.action == "list":
+        for name, conf in known.all().items():
+            state = known.state(name)
+            health = "off" if not conf["enabled"] else "identity not confirmed" if not conf["host_key"] else "not tested" if not state else "worked" if state["ok"] else state["error"]
+            print(f"{name}  {conf['user']}@{conf['address']}:{conf['port']}  {conf['rights']}  {health}")
+        if not known.all():
+            print("No servers are configured. Add them in the dashboard under Servers; docs/SERVERS.md explains it.")
+    elif args.action == "setup":
+        print(known.setup(args.name, asyncio.run(known.public_key(args.name))))
+    elif args.action == "key":
+        known.get(args.name)
+        if sys.stdin.isatty():
+            raise RuntimeError(f"give the file as input: castellan servers key {args.name} < file")
+        asyncio.run(known.store_key(args.name, sys.stdin.read()))
+        print("Stored.")
+    elif args.action == "trust":
+        found = asyncio.run(known.scan(args.name))
+        print(f"{args.name} shows this {found['type']}{', the one you confirmed' if found['same'] else ', which is NOT the one you confirmed' if found['known'] else ''}:\n  {found['fingerprint']}")
+        if not found["same"]:
+            print("Compare it with what this prints on the server:\n  for f in /etc/ssh/ssh_host_*.pub; do ssh-keygen -lf $f; done")
+            if input("Is it there? [y/N] ").strip().lower() not in ("y", "yes"):
+                print("Nothing was changed.")
+                return 1
+            cfg.configure(known.changed(args.name, {"host_key": found["host_key"]}), "cli")
+            print("Confirmed.")
+    elif args.action == "test":
+        state = asyncio.run(known.test(args.name))
+        if not state["ok"]:
+            raise RuntimeError(state["error"])
+        print(f"{args.name} works." + (" The account may become root." if state["root"] else " The account cannot become root."))
     return None
 
 

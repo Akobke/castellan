@@ -33,6 +33,7 @@ from .providers.base import LABELS
 from .routing import Router
 from .scheduler import Scheduler
 from .selfdev import SelfDev
+from .servers import Servers, register as register_servers
 from .signin import SignIn
 from .skills import Skills
 from .surface import Surfaces, SurfaceError
@@ -56,11 +57,13 @@ class App:
         platform_tools.register(self.registry)
         workspace_tools.register(self.registry)
         manage.register(self.registry)
+        register_servers(self.registry)
         self.memory = Memory(cfg, db, self.router, self.bus, self.access)
         self.conversations = Conversations(self)
         self.projects = Projects(self)
         self.notifier = Notifier(self)
         self.approvals = Approvals(self)
+        self.servers = Servers(cfg, db, self.approvals, self.notify)
         self.signin = SignIn(self)
         self.surfaces = Surfaces()
         self.skills = Skills(cfg, db, self.registry, self.bus)

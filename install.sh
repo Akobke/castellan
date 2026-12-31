@@ -142,6 +142,7 @@ install_packages() {
   elif have apt-get; then
     [ -d /etc/ssl/certs ] || need+=(ca-certificates)
     find_python >/dev/null || need+=(python3 python3-venv)
+    have ssh || need+=(openssh-client)  # for other servers
     if [ ${#need[@]} -gt 0 ]; then note "Installing ${need[*]}"; as_root apt-get update -qq; as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${need[@]}" >/dev/null; fi
   elif [ ${#need[@]} -gt 0 ]; then
     if have dnf; then as_root dnf install -y -q "${need[@]}"; elif have pacman; then as_root pacman -S --noconfirm "${need[@]}"; else die "install these first: ${need[*]}"; fi

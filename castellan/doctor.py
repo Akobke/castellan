@@ -92,6 +92,7 @@ async def checks(cfg: Config) -> list[tuple[str, str, str]]:
     await _discord(cfg, add)
     await _telegram(cfg, add)
     _mcp(cfg, add)
+    _servers(cfg, db, add)
 
     if not cfg.secrets.get("DASHBOARD_PASSWORD_HASH"):
         add("Dashboard password", FAIL, "run castellan set-password")
@@ -153,6 +154,25 @@ def _mcp(cfg: Config, add) -> None:
             add(f"MCP server {name}", OK if offered else WARN, f"connected, {offered} of {len(state['tools'])} tools offered" + ("" if offered else "; name some in allow_tools"))
     if cfg.get("mcp.servers") and (without := mcp_client.agents_without_group(cfg)):
         add("MCP tools", WARN, f"not used by {', '.join(without)}: their files were edited before; add mcp to the line `tools: [...]` in agents/<name>.yaml")
+
+
+def _servers(cfg: Config, db, add) -> None:
+    """Other servers, as far as it is known. Connects to none of them; `castellan servers test` does."""
+    from .servers import MISSING, Servers
+
+    known = Servers(cfg, db)
+    active = {name: conf for name, conf in known.all().items() if conf["enabled"]}
+    if active and not shutil.which("ssh"):
+        add("Other servers", FAIL, MISSING)
+        return
+    for name, conf in active.items():
+        state = known.state(name)
+        if not conf["host_key"]:
+            add(f"Server {name}", WARN, f"its identity is not confirmed: castellan servers trust {name}")
+        elif not state:
+            add(f"Server {name}", WARN, f"not tried yet: castellan servers test {name}")
+        else:
+            add(f"Server {name}", OK if state["ok"] else WARN, "worked when it was last used" if state["ok"] else state["error"])
 
 
 async def _discord(cfg: Config, add) -> None:

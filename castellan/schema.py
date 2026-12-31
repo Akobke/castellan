@@ -240,6 +240,55 @@ def _mcp_servers(value: dict) -> str:
     return ""
 
 
+# Other servers over SSH (tools/servers.yaml)
+SERVER: dict[str, tuple[Any, str]] = {
+    "address": ("", "Host name or IP address. Required."),
+    "port": (22, "SSH port."),
+    "user": ("castellan", "The account there."),
+    "rights": ("look", "look = an account that cannot become root; ask = every command waits for your approval; full = commands run at once."),
+    "agents": (["*"], "Agents that may use it, by name. \"*\" means all that may use the shell."),
+    "host_key": ("", "The server's public key, once you confirmed its fingerprint. Without it there is no connection."),
+    "enabled": (True, "false keeps the settings but does not connect."),
+    "note": ("", "What it is for. The agents read this."),
+}
+
+
+def _servers(value: dict) -> str:
+    import ipaddress
+
+    for name, conf in value.items():
+        if not re.fullmatch(r"(?=.{1,20}$)[a-z][a-z0-9]*(-[a-z0-9]+)*", str(name)):
+            return f"'{name}': server names have up to 20 lowercase letters, digits and single hyphens"
+        if not isinstance(conf, dict):
+            return f"{name} needs settings"
+        for key, given in conf.items():
+            if key not in SERVER:
+                return f"{name} has the unknown setting {key}; choose from {', '.join(SERVER)}. Keys and passwords do not belong here"
+            if type(given) is not type(SERVER[key][0]):
+                return f"{name}: {key} has the wrong type"
+        address = conf.get("address", "")
+        try:
+            ipaddress.ip_address(address)
+        except ValueError:
+            if not re.fullmatch(r"(?=.{1,253}$)[A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?(\.[A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?)*", address):
+                return f"{name}: address must be a host name or an IP address, without a port or a user"
+        if not 1 <= conf.get("port", 22) <= 65535:
+            return f"{name}: port must be between 1 and 65535"
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]{0,31}", conf.get("user", "castellan")):
+            return f"{name}: user is not a possible account name"
+        if conf.get("rights", "look") not in ("look", "ask", "full"):
+            return f"{name}: rights must be look, ask or full"
+        if conf.get("rights", "look") == "look" and conf.get("user") == "root":
+            return f"{name}: root can do everything, so its rights cannot be look"
+        if not all(isinstance(a, str) and re.fullmatch(r"\*|[a-z][a-z0-9-]{1,30}", a) for a in conf.get("agents", [])):
+            return f"{name}: agents must be a list of agent names, or \"*\""
+        if conf.get("host_key") and not re.fullmatch(r"(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)) [A-Za-z0-9+/]{40,}={0,2}", conf["host_key"]):
+            return f"{name}: host_key is not a public key"
+        if len(conf.get("note", "")) > 300 or any(ord(c) < 32 for c in conf.get("note", "")):
+            return f"{name}: note must be one line with up to 300 characters"
+    return ""
+
+
 def _pages(value: dict) -> str:
     wrong = [v for v in value.values() if v not in PAGES]
     return f"has unknown pages: {', '.join(map(str, wrong))}" if wrong else ""
@@ -392,6 +441,10 @@ _ROWS: dict[str, list[tuple]] = {
         ("mcp.servers", {}, "Outside MCP servers whose tools agents may use, by name. docs/MCP.md explains the entries.", {"free": True, "check": _mcp_servers}),
         ("mcp.start_timeout_s", 60, "Time a server gets to start and list its tools.", {"low": 1, "high": 600}),
         ("mcp.refresh_minutes", 15, "How often the list of tools is read again, for servers that do not announce changes. 0 never.", {"low": 0}),
+    ],
+    "tools/servers.yaml": [
+        ("servers.hosts", {}, "Other servers that agents may use over SSH, by name. docs/SERVERS.md explains the entries.", {"free": True, "check": _servers}),
+        ("servers.wait_minutes", 15, "How long an agent waits for your approval of a command before it goes on without it.", {"low": 1, "high": 600}),
     ],
     "memory/memory.yaml": [
         ("memory.enabled", True, "Use long-term memory."),
