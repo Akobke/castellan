@@ -534,7 +534,7 @@ class DiscordBot(DiscordWorkspace):
     @staticmethod
     def _embed(payload: dict) -> discord.Embed:
         title = payload["title"] or ("" if payload["kind"] == "notice" else "Castellan")
-        embed = discord.Embed(title=title[:250] or None, description=payload["text"][:3900], color=COLORS.get(payload["state"], 0x4A6FA5))
+        embed = discord.Embed(title=title[:250] or None, description=split(payload["text"], 3900)[0], color=COLORS.get(payload["state"], 0x4A6FA5))
         if payload["task_id"]:
             embed.set_footer(text=" · ".join(p for p in (payload["task_id"], payload["state"]) if p))
         return embed
@@ -564,8 +564,8 @@ class DiscordBot(DiscordWorkspace):
         if payload.get("buttons"):
             extra["view"] = buttons_view(payload["buttons"])
         message = await channel.send(embed=self._embed(payload), **extra)
-        if len(text) > 3900:
-            for part in split(text[3900:]):
+        for more in split(text, 3900)[1:]:
+            for part in split(more):
                 await channel.send(part)
         return f"{channel.id}:{message.id}"
 

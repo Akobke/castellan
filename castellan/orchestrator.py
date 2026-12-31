@@ -407,7 +407,8 @@ class Orchestrator:
         """Run one agent to completion. Returns (result, model ref, run context)."""
         who, conf = self.app.principal(task), agent_file(self.cfg, role)
         conv = self._place(task)
-        ctx = RunContext(self.app, task, role, agent=role, who=who, private=self.app.conversations.is_private(conv), tainted=tainted)
+        ctx = RunContext(self.app, task, role, agent=role, who=who, private=self.app.conversations.is_private(conv),
+                         tainted=tainted or bool(task["tainted"]))
         selected = self.tools_for(role, task, who) if tools else []
         session_tools = ToolSession(ctx, selected) if selected else None
 
@@ -560,6 +561,7 @@ class Orchestrator:
         await self._remember_episode(task, True)
         self.set(task, state="completed", finished=time.time(), error="", wait_reason="", checkpoint={})
         self._announce(task, task["result"])
+        self.app.learning.finished(task)
 
     async def _plan(self, task: dict, category: str, context: str) -> dict:
         prompt = (f"{context}\nPlan this objective. Give 1 to 8 concrete steps and 1 to 5 success criteria. A criterion is a result the "
@@ -683,6 +685,7 @@ class Orchestrator:
         message_id = self.app.reply(task, text, model=model, note=ctx.switched)
         if self.app.providers[model.partition("/")[0]].keeps_sessions:
             self.db.update("conversations", {"id": conv["id"]}, provider_session=result.session_id, session_model=model, session_synced=message_id)
+        self.app.learning.finished(task)
 
     # Delegation
     async def delegate(self, ctx: RunContext, specs: list[dict]) -> list[dict]:

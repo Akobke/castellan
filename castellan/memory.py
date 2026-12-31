@@ -307,7 +307,7 @@ class Memory:
 
     def recurring_workflows(self) -> list[list[dict]]:
         """Groups of similar successful episodes that no skill proposal has covered yet."""
-        rows = self.db.all("SELECT id, content, embedding, embed_model, source_id FROM memories WHERE status='active' AND kind='episode' "
+        rows = self.db.all("SELECT id, content, embedding, embed_model, source_id, trust FROM memories WHERE status='active' AND kind='episode' "
                            "AND tags LIKE '%success%' AND tags NOT LIKE '%skilled%' AND embedding IS NOT NULL ORDER BY id DESC LIMIT 400")
         groups, used = [], set()
         for i, row in enumerate(rows):
@@ -318,7 +318,7 @@ class Memory:
                              and float(np.frombuffer(o["embedding"], dtype=np.float32) @ base) >= 0.85]
             if len(group) >= self.cfg.get("memory.workflow_repeat_threshold"):
                 used.update(g["id"] for g in group)
-                groups.append([{"id": g["id"], "content": g["content"], "task": g["source_id"]} for g in group])
+                groups.append([{"id": g["id"], "content": g["content"], "task": g["source_id"], "trust": g["trust"]} for g in group])
         return groups
 
     def mark_skilled(self, ids: list[int]) -> None:

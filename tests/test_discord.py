@@ -621,3 +621,12 @@ async def test_a_request_decided_elsewhere_shows_its_outcome_and_loses_its_butto
     await w.bot.show_decisions()
     await w.bot.show_decisions()
     assert message.edits == 1 and message.embed.fields[0].value == "Declined. Nothing was changed." and message.embed.description == "Details"
+
+
+async def test_a_long_code_block_stays_one_across_the_first_message(world):
+    w = await world()
+    w.app.notify("Look:\n```\n" + "\n".join(f"line {n}" for n in range(900)) + "\n```", title="Long", event="approval", severity="high")
+    await w.bot.flush()
+    first, *rest = [m.embed.description if m.embed else m.content for m in w.dm.sent]
+    assert rest and all(t.count("```") == 2 for t in (first, *rest)) and len(first) <= 3900
+    assert all(sum(t.split("\n").count(f"line {n}") for t in (first, *rest)) == 1 for n in range(900))

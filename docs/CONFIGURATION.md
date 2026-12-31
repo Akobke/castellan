@@ -227,6 +227,10 @@ Tool groups: `host`, `web`, `browser`, `memory`, `conversations`, `skill`, `skil
 | `memory.duplicate_similarity` | `0.92` | Memories more alike than this are merged. |
 | `memory.archive_after_days` | `120` | Archive unimportant memories that were never used. |
 | `memory.workflow_repeat_threshold` | `3` | Similar tasks needed before the agent writes a skill. |
+| `learning.enabled` | `true` | After a larger task, let a model look whether it is worth a new skill or a better one. |
+| `learning.min_tool_calls` | `8` | A task counts as larger from this many tool calls. One that a check sent back counts as well. |
+| `learning.reviews_per_day` | `3` | Reviews in 24 hours at most. Each is one or two short model calls. |
+| `learning.approval` | `"outside"` | Which skills written by the agent wait for your approval: outside = those from work with content from outside, always = all, never = none. One of: outside, always, never. |
 | `conversations.summarize_after_messages` | `8` | Update a conversation's record after this many new messages. |
 | `conversations.summarize_idle_minutes` | `15` | Also update it once the conversation has been quiet this long. |
 | `conversations.compact_idle_minutes` | `30` | After this long without a message a chat is shortened: the next answer gets the summary and the last messages, not everything. 0 turns it off. |

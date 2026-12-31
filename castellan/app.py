@@ -21,6 +21,7 @@ from .config import Config, ConfigError
 from .conversations import Conversations, Projects, slugify
 from .db import Database, new_id
 from .heartbeat import Heartbeat
+from .learning import Learning
 from .mcp import McpServer
 from .mcp_client import McpClient
 from .memory import Memory
@@ -67,6 +68,7 @@ class App:
         self.mcp = McpServer()
         self.mcp_client = McpClient(self)
         self.orchestrator = Orchestrator(self)
+        self.learning = Learning(self)
         self.scheduler = Scheduler(self)
         self.heartbeat = Heartbeat(self)
         self.selfdev = SelfDev(self)
@@ -390,6 +392,7 @@ class App:
         self._spawn(self.orchestrator.loop(), "orchestrator")
         self._spawn(self._watch_config(), "configuration")
         self._spawn(self.mcp_client.loop(), "MCP servers")
+        self._spawn(self.learning.loop(), "learning")
         if interfaces:
             from .discord_bot import DiscordBot
             from .telegram_bot import TelegramBot
