@@ -322,6 +322,45 @@ def create_api(app) -> FastAPI:
     async def mcp_servers():
         return {"servers": app.mcp_client.listing(), "agents_without": agents_without_group(cfg) if cfg.get("mcp.servers") else []}
 
+    # Other servers
+    @api.get("/api/servers")
+    async def servers():
+        return {"servers": await app.servers.listing(), "agents": [name for name, a in cfg.agents.items() if "host" in a["tools"]]}
+
+    @api.put("/api/servers/{name}")
+    async def save_server(name: str, values: dict = Body(), create: bool = Body(default=False)):
+        if "host_key" in values:
+            raise ValueError("the identity is confirmed on its own")
+        if create and name in app.servers.all():
+            raise ValueError(f"there is a server {name} already")
+        app.configure(app.servers.changed(name, values), "dashboard")
+        return {"ok": True}
+
+    @api.post("/api/servers/{name}/{action}")
+    async def server_action(name: str, action: str, body: dict = Body(default={})):
+        if action == "scan":
+            return await app.servers.scan(name)
+        if action == "test":
+            return await app.servers.test(name)
+        app.servers.get(name)
+        if action == "trust":
+            app.configure(app.servers.changed(name, {"host_key": str(body.get("host_key", ""))}), "dashboard")
+        elif action == "key":
+            await app.servers.store_key(name, str(body.get("text", "")))
+        elif action == "new-key":
+            app.servers.forget_key(name)
+        else:
+            raise ValueError(f"unknown action {action}")
+        db.audit("dashboard", f"server.{action}", name)
+        return {"ok": True}
+
+    @api.delete("/api/servers/{name}")
+    async def remove_server(name: str):
+        app.configure(app.servers.changed(name, None), "dashboard")
+        app.servers.forget_key(name)
+        db.audit("dashboard", "server.remove", name)
+        return {"ok": True}
+
     # Schedule
     @api.get("/api/jobs")
     async def jobs():

@@ -21,6 +21,7 @@ from .config import Config, ConfigError
 from .conversations import Conversations, Projects, slugify
 from .db import Database, new_id
 from .heartbeat import Heartbeat
+from .learning import Learning
 from .mcp import McpServer
 from .mcp_client import McpClient
 from .memory import Memory
@@ -32,6 +33,7 @@ from .providers.base import LABELS
 from .routing import Router
 from .scheduler import Scheduler
 from .selfdev import SelfDev
+from .servers import Servers, register as register_servers
 from .signin import SignIn
 from .skills import Skills
 from .surface import Surfaces, SurfaceError
@@ -55,11 +57,13 @@ class App:
         platform_tools.register(self.registry)
         workspace_tools.register(self.registry)
         manage.register(self.registry)
+        register_servers(self.registry)
         self.memory = Memory(cfg, db, self.router, self.bus, self.access)
         self.conversations = Conversations(self)
         self.projects = Projects(self)
         self.notifier = Notifier(self)
         self.approvals = Approvals(self)
+        self.servers = Servers(cfg, db, self.approvals, self.notify)
         self.signin = SignIn(self)
         self.surfaces = Surfaces()
         self.skills = Skills(cfg, db, self.registry, self.bus)
@@ -67,6 +71,7 @@ class App:
         self.mcp = McpServer()
         self.mcp_client = McpClient(self)
         self.orchestrator = Orchestrator(self)
+        self.learning = Learning(self)
         self.scheduler = Scheduler(self)
         self.heartbeat = Heartbeat(self)
         self.selfdev = SelfDev(self)
@@ -390,6 +395,7 @@ class App:
         self._spawn(self.orchestrator.loop(), "orchestrator")
         self._spawn(self._watch_config(), "configuration")
         self._spawn(self.mcp_client.loop(), "MCP servers")
+        self._spawn(self.learning.loop(), "learning")
         if interfaces:
             from .discord_bot import DiscordBot
             from .telegram_bot import TelegramBot

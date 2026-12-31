@@ -40,9 +40,9 @@ def _offer_mcp(folder: Path) -> None:
 
 # Raise the version whenever an older release would refuse a file written by this one: a new setting, tool group or allowed value counts.
 # Undoing an update brings the old configuration back only if this number changed (scripts/bootguard.py).
-CONFIG_VERSION = 2
+CONFIG_VERSION = 3
 # Changes to the file layout between releases: version -> function(folder). Each runs once, after a backup.
-CONFIG_MIGRATIONS: dict[int, Any] = {2: _offer_mcp}
+CONFIG_MIGRATIONS: dict[int, Any] = {2: _offer_mcp, 3: lambda folder: None}  # 3: settings under learning. and servers.
 _SECRET_LIKE = re.compile(r"sk-(ant|or|proj)-[\w-]{8,}|[MN][A-Za-z\d]{23,}\.[\w-]{6}\.[\w-]{27,}|\b\d{6,12}:[A-Za-z0-9_-]{30,}|\bgh[pousr]_[A-Za-z0-9]{20,}|\bAKIA[0-9A-Z]{16}\b")
 
 

@@ -77,7 +77,7 @@ class Heartbeat:
 
     async def daily(self) -> dict:
         report: dict = {}
-        for name, step in (("memory", self.app.memory.consolidate), ("backup", self._backup), ("skills", self._propose_skills),
+        for name, step in (("memory", self.app.memory.consolidate), ("backup", self._backup), ("skills", self._propose_skills), ("held_skills", self._tidy_skills),
                            ("retention", self._retention)):
             try:
                 report[name] = await step()
@@ -91,15 +91,20 @@ class Heartbeat:
         backup.prune(self.cfg, self.cfg.get("heartbeat.backup_keep"))
         return str(path)
 
+    async def _tidy_skills(self) -> int:
+        return self.app.learning.tidy()
+
     async def _propose_skills(self) -> int:
         groups = self.app.memory.recurring_workflows()[:1]  # one per day keeps this cheap
         for group in groups:
             episodes = "\n\n".join(g["content"] for g in group[:5])
-            self.app.orchestrator.submit(
+            task = self.app.orchestrator.submit(
                 "You have completed similar work several times. If the procedure is stable, turn it into one reusable skill with "
                 "save_skill: clear instructions, supporting scripts where they help, and scripts/test.sh that checks it without "
                 f"side effects. If the tasks only look alike, say so and create nothing.\n\nPast episodes:\n\n{episodes}",
                 kind="maintenance", title="Turn a repeated workflow into a skill", role="developer", priority=8)
+            if any(g["trust"] == "external" for g in group):
+                self.app.orchestrator.set(task, tainted=1)  # so that the owner sees the skill first
             self.app.memory.mark_skilled([g["id"] for g in group])
         return len(groups)
 

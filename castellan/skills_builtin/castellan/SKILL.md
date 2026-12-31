@@ -31,10 +31,11 @@ Ask for a clear yes before anything that deletes, restarts, updates, rolls back 
 | Earlier talks and choices | `find_conversations`, `read_conversation`, `find_decisions` |
 | Something regular or later | `schedule` |
 | Work in the background | `start_task`, `manage_task` |
-| A reusable ability | `save_skill`, `use_skill` |
+| A reusable ability | `save_skill`, `use_skill`; it also learns by itself, see "Learning" |
 | "Why this model?", "why this value?" | `explain_setting` |
 | Another model in one conversation | `/model` in Discord; for everything: setting `routing.default` |
 | A backup, a restart | `control_castellan` |
+| Something done on another machine | `list_servers`, `server_shell`; see "Other servers" |
 | Tools of another program or service (an MCP server) | `inspect_castellan` settings `mcp.servers`, then `settings` with the whole new map; see "MCP servers" |
 
 ## Common wishes
@@ -54,9 +55,15 @@ Ask for a clear yes before anything that deletes, restarts, updates, rolls back 
 | Wrong time in schedules | `scheduler.timezone` |
 | Let another account of mine use it | `access.accounts` (protected): the whole new list of numeric IDs |
 | Messages on Telegram instead of Discord, or on both | `notifications.direct_messages`, a list: ["telegram"] or ["discord", "telegram"] |
+| Learn from its work more, less or not at all | `learning.enabled`, `learning.reviews_per_day`, `learning.min_tool_calls` |
+| See every new skill before it is used | `learning.approval` (protected): "always" |
 | Shorten quiet chats sooner, later or never | `conversations.compact_idle_minutes`, `conversations.compact_keep_messages` |
 | Show or hide what it is thinking | `workspace.thinking_channel`; empty turns it off |
 | Answer every message in a channel, without a mention | `discord.open_channel_ids` |
+
+## Learning
+
+After a larger task (`learning.min_tool_calls`, or one that a check sent back) a model looks once at the record and decides: nothing, a new skill, or a better version of one the agent wrote. Skills that came with Castellan or were installed are not changed this way. If the work included content from outside, the skill waits for the owner's approval, and so does one you save with `save_skill`. After similar tasks (`memory.workflow_repeat_threshold`) the nightly maintenance looks as well. The owner sees, turns off, goes back or deletes skills in the dashboard under Skills; a task's history there says what was learned from it.
 
 ## MCP servers
 
@@ -68,9 +75,17 @@ Outside programs and services whose tools agents can use. `mcp.servers` is a map
 - A credential is stored by the owner: `castellan set-secret MCP_NAME`, or in the dashboard under Settings, Credentials. In the map it is only named: `{"secret": "MCP_NAME", "prefix": "Bearer "}`.
 - `castellan mcp list` and the dashboard under System show state, tools and what is wrong.
 
+## Other servers
+
+`server_shell` runs a command on another machine over SSH, `list_servers` shows which ones you may use and with what rights: look only, ask first (each command waits for the owner's button), or full. Never use plain `ssh` or the keys under `secrets/` to get around them.
+
+- The owner adds servers in the dashboard under Servers: name, address, rights, then one setup command to run there, the fingerprint to confirm, and a test. Steps and limits: docs/SERVERS.md.
+- `servers.hosts` is protected. You can file a request with the whole map, but the setup command and the fingerprint stay with the owner. Never ask for a password or a private key.
+- "The identity has changed": do not explain it away. The owner has to know why before confirming the new one.
+
 ## What only the owner can do
 
-- **Protected settings** (access, approvals, billing, overrides, self-update, dashboard, MCP servers, and a few of Discord, Claude, OpenRouter and Ollama): `settings` files a request. The owner approves it with the button in Discord or in the dashboard. Say that it is waiting, not that it is done.
+- **Protected settings** (access, approvals, billing, overrides, self-update, dashboard, MCP servers, other servers, and a few of Discord, Claude, OpenRouter and Ollama): `settings` files a request. The owner approves it with the button in Discord or in the dashboard. Say that it is waiting, not that it is done.
 - **Passwords, keys and tokens** never go through a conversation. Do not ask for one, and if one is pasted, do not repeat or store it. The owner types it in a terminal: `castellan set-secret OPENROUTER_API_KEY`, `castellan set-password`.
 - **Anthropic API billing** is off and stays off unless the owner confirms it with `/provider-enable-api` or `castellan api-billing`. Never suggest it as the way past a usage limit.
 - **Who the owner is:** `castellan set-owner` for the main account, `castellan accounts add ID` and `castellan accounts remove ID` for the others. Every listed account can do everything, so add only accounts the owner names in this conversation.
@@ -90,6 +105,7 @@ On the machine Castellan runs on.
 | `castellan backup --verify` | A backup, read back |
 | `castellan restore FILE` | Return to a backup. Replaces current data: confirm first |
 | `castellan tasks` | Recent tasks |
+| `castellan servers list`, `castellan servers test NAME` | Other servers over SSH |
 | `castellan mcp list`, `castellan mcp test NAME` | Outside MCP servers and their tools |
 
 **In a container** (`inspect_castellan` status says so): you look after the container, not the host. There is no `sudo`, and only the folder /data stays when the container is replaced. The owner updates on the host with `docker compose pull && docker compose up -d`, and puts `docker compose exec castellan` in front of the commands above. `./update.sh` and changing the program are off.

@@ -24,11 +24,11 @@ def child_env() -> dict[str, str]:
     return env
 
 
-async def run_shell(command: str, cwd: str | Path, timeout: float, on_output=None) -> tuple[int | None, str]:
-    """Run with bash. Returns (exit code, output); the exit code is None on timeout."""
+async def run_shell(command: str | list[str], cwd: str | Path, timeout: float, stdin: bytes = b"") -> tuple[int | None, str]:
+    """Run with bash, or a list as a program with its arguments. Returns (exit code, output); the exit code is None on timeout."""
     proc = await asyncio.create_subprocess_exec(
-        "bash", "-c", command, cwd=str(cwd), env=child_env(), stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, start_new_session=True)
+        *(("bash", "-c", command) if isinstance(command, str) else command), cwd=str(cwd), env=child_env(),
+        stdin=asyncio.subprocess.PIPE if stdin else asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, start_new_session=True)
     chunks: list[bytes] = []
     size = 0
 
@@ -40,7 +40,14 @@ async def run_shell(command: str, cwd: str | Path, timeout: float, on_output=Non
             while size > 5_000_000 and len(chunks) > 2:  # keep the head and the tail of huge output
                 size -= len(chunks.pop(1))
 
+    async def feed():
+        with contextlib.suppress(ConnectionError):  # it ended without reading everything
+            proc.stdin.write(stdin)
+            await proc.stdin.drain()
+        proc.stdin.close()
+
     reader = asyncio.create_task(pump())
+    writer = asyncio.create_task(feed()) if stdin else None
     code: int | None
     try:
         code = await asyncio.wait_for(proc.wait(), timeout)
@@ -58,6 +65,8 @@ async def run_shell(command: str, cwd: str | Path, timeout: float, on_output=Non
                     await asyncio.wait_for(proc.wait(), 3)
                     break
         reader.cancel()
+        if writer:
+            writer.cancel()
     return code, b"".join(chunks).decode(errors="replace")
 
 

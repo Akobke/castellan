@@ -20,7 +20,7 @@ from .registry import Registry, RunContext, ToolResult, params, safe_name
 # Settings the agent may not change for anyone. The owner edits them in the files or the dashboard.
 PROTECTED = ("access.", "approvals.", "anthropic.", "overrides.", "self_update.", "dashboard.", "discord.guild_id", "discord.enabled", "telegram.enabled",
              "claude.allow_usage_credits", "claude.command", "openrouter.enabled", "openrouter.daily_limit_usd", "openrouter.monthly_limit_usd",
-             "openrouter.allowed_models", "openrouter.url", "ollama.url", "discord.private_server", "mcp.")
+             "openrouter.allowed_models", "openrouter.url", "ollama.url", "discord.private_server", "mcp.", "learning.approval", "servers.")
 
 
 # Not even by a request: a wrong click would lock the owner out or could cost money.
@@ -466,7 +466,7 @@ def register(reg: Registry) -> None:
             if given["value"] is not None and (problem := problem_with(SETTINGS[path], given["value"])):
                 return ToolResult(f"{path}: {problem}", ok=False)
             now, new = exact["value"], given["value"]
-            if path == "mcp.servers":  # only the servers that change, so that a new command cannot hide in a long list
+            if path in ("mcp.servers", "servers.hosts"):  # only the servers that change, so that a new one cannot hide in a long list
                 new = new or {}
                 now, new = ({k: v for k, v in side.items() if now.get(k) != new.get(k)} for side in (now, new))
             shown = [json.dumps(v).replace("`", "\\u0060") for v in (now, new)]

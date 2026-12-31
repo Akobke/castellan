@@ -19,6 +19,7 @@ import asyncio
 import hashlib
 import json
 import re
+import secrets
 import shutil
 import tempfile
 import time
@@ -232,8 +233,8 @@ class Skills:
         self.refresh_tools()
 
     async def save(self, name: str, description: str, instructions: str, files: dict[str, str] | None = None,
-                   tools: list[dict] | None = None, note: str = "") -> dict:
-        """Create or update a skill written by an agent or in the dashboard."""
+                   tools: list[dict] | None = None, note: str = "", hold: bool = False) -> dict:
+        """Create or update a skill written by an agent. With `hold` it is only checked and put aside: nothing of it runs, not even its test."""
         if not NAME.match(name):
             raise SkillError("name must be 2-49 characters: lowercase letters, digits and hyphens")
         meta = {"name": name, "description": description}
@@ -255,9 +256,43 @@ class Skills:
                     raise SkillError(f"invalid file path {rel}")
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(content)
-            row = self.db.one("SELECT origin, source, enabled FROM skills WHERE name=?", (name,))
+            row = self.db.one("SELECT origin, source, enabled, version FROM skills WHERE name=?", (name,))
+            if hold:
+                await validate(folder, run_test=False)
+                ident = secrets.token_hex(8)
+                shutil.copytree(folder, self.held(ident), ignore=shutil.ignore_patterns(".git", "__pycache__"))
+                return {"pending": ident, "base": row["version"] if row else 0}
             return await self.install_folder(folder, origin="agent", source=(row or {}).get("source", ""),
                                              enabled=bool(row["enabled"]) if row else True, note=note)
+
+    # Versions that wait for the owner
+    def held(self, ident: str) -> Path:
+        if not re.fullmatch(r"[0-9a-f]{16}", ident):
+            raise SkillError("invalid id")
+        return self.root / ".pending" / ident
+
+    def show(self, ident: str) -> str:
+        """Every file of a held version as text; SKILL.md first."""
+        folder = self.held(ident)
+        files = sorted((p for p in folder.rglob("*") if p.is_file()), key=lambda p: (p.name != "SKILL.md", str(p)))
+        return "\n\n".join(f"{p.relative_to(folder)}:\n{p.read_text(errors='replace').strip()}" for p in files)
+
+    async def release(self, ident: str, name: str, base: int, note: str) -> dict:
+        folder = self.held(ident)
+        if not folder.is_dir():
+            raise SkillError("this version is no longer there")
+        row = self.db.one("SELECT source, enabled, version FROM skills WHERE name=?", (name,))
+        if (row["version"] if row else 0) != base:
+            raise SkillError(f"{name} was changed in the meantime, so this version would undo that")
+        done = await self.install_folder(folder, origin="agent", source=row["source"] if row else "", enabled=bool(row["enabled"]) if row else True, note=note)
+        shutil.rmtree(folder, ignore_errors=True)
+        return done
+
+    def forget_held(self, keep: set[str]) -> int:
+        gone = [p for p in (self.root / ".pending").glob("*") if p.name not in keep]
+        for path in gone:
+            shutil.rmtree(path, ignore_errors=True)
+        return len(gone)
 
     async def install(self, source: str) -> list[dict]:
         """Install from a local folder or a git URL. Third-party skills start disabled: their scripts run with full access."""

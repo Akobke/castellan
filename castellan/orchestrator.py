@@ -26,6 +26,7 @@ from .conversations import bullets
 from .db import new_id
 from .providers.base import VISION, WAITING, AgentRequest, AgentResult, ProviderError
 from .routing import classify
+from .servers import TOOLS as SERVER_TOOLS
 from .tools.registry import RunContext, ToolSession, wrap_external
 
 logger = log.get("orchestrator")
@@ -33,7 +34,7 @@ logger = log.get("orchestrator")
 STATES = ("pending", "planning", "running", "waiting", "delegated", "completed", "failed", "cancelled")
 FINAL = ("completed", "failed", "cancelled")
 LIVE = ("planning", "running", "delegated")
-READS_OUTSIDE = "('WebSearch','WebFetch','web_fetch','web_search','browser')"
+READS_OUTSIDE = "('WebSearch','WebFetch','web_fetch','web_search','browser','server_shell')"
 
 PLAN_SCHEMA = {"type": "object", "required": ["title", "steps", "success_criteria"], "properties": {
     "title": {"type": "string"}, "steps": {"type": "array", "items": {"type": "string"}},
@@ -399,6 +400,8 @@ class Orchestrator:
     def tools_for(self, role: str, task: dict, who: Principal) -> list:
         conf = agent_file(self.cfg, role)
         drop = set(conf["deny_tools"]) | ({"remember", "forget"} if conf["memory"] == "read" else set())
+        if not self.app.servers.available(role):
+            drop |= set(SERVER_TOOLS)
         return [t for t in self.app.registry.select(self.groups_for(role, task, who)) if t.name not in drop and self.app.access.tool(who, t)]
 
     async def agent(self, task: dict, role: str, prompt: str, category: str, *, history: list[dict] = (), schema: dict | None = None,
@@ -407,7 +410,8 @@ class Orchestrator:
         """Run one agent to completion. Returns (result, model ref, run context)."""
         who, conf = self.app.principal(task), agent_file(self.cfg, role)
         conv = self._place(task)
-        ctx = RunContext(self.app, task, role, agent=role, who=who, private=self.app.conversations.is_private(conv), tainted=tainted)
+        ctx = RunContext(self.app, task, role, agent=role, who=who, private=self.app.conversations.is_private(conv),
+                         tainted=tainted or bool(task["tainted"]))
         selected = self.tools_for(role, task, who) if tools else []
         session_tools = ToolSession(ctx, selected) if selected else None
 
@@ -560,6 +564,7 @@ class Orchestrator:
         await self._remember_episode(task, True)
         self.set(task, state="completed", finished=time.time(), error="", wait_reason="", checkpoint={})
         self._announce(task, task["result"])
+        self.app.learning.finished(task)
 
     async def _plan(self, task: dict, category: str, context: str) -> dict:
         prompt = (f"{context}\nPlan this objective. Give 1 to 8 concrete steps and 1 to 5 success criteria. A criterion is a result the "
@@ -683,6 +688,7 @@ class Orchestrator:
         message_id = self.app.reply(task, text, model=model, note=ctx.switched)
         if self.app.providers[model.partition("/")[0]].keeps_sessions:
             self.db.update("conversations", {"id": conv["id"]}, provider_session=result.session_id, session_model=model, session_synced=message_id)
+        self.app.learning.finished(task)
 
     # Delegation
     async def delegate(self, ctx: RunContext, specs: list[dict]) -> list[dict]:

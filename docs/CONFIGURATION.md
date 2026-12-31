@@ -8,7 +8,7 @@ agents/    one file per agent: general.yaml researcher.yaml developer.yaml ...
 security/  access-control.yaml policies.yaml
 providers/ providers.yaml routing.yaml
 discord/   discord.yaml workspace.yaml notifications.yaml
-tools/     tools.yaml mcp.yaml
+tools/     tools.yaml mcp.yaml servers.yaml
 memory/    memory.yaml
 tasks/     tasks.yaml scheduling.yaml standing-instructions.md
 system/    system.yaml
@@ -215,6 +215,13 @@ Tool groups: `host`, `web`, `browser`, `memory`, `conversations`, `skill`, `skil
 | `mcp.start_timeout_s` | `60` | Time a server gets to start and list its tools. |
 | `mcp.refresh_minutes` | `15` | How often the list of tools is read again, for servers that do not announce changes. 0 never. |
 
+### tools/servers.yaml
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `servers.hosts` | `{}` | Other servers that agents may use over SSH, by name. docs/SERVERS.md explains the entries. |
+| `servers.wait_minutes` | `15` | How long an agent waits for your approval of a command before it goes on without it. |
+
 ### memory/memory.yaml
 
 | Setting | Default | Meaning |
@@ -227,6 +234,10 @@ Tool groups: `host`, `web`, `browser`, `memory`, `conversations`, `skill`, `skil
 | `memory.duplicate_similarity` | `0.92` | Memories more alike than this are merged. |
 | `memory.archive_after_days` | `120` | Archive unimportant memories that were never used. |
 | `memory.workflow_repeat_threshold` | `3` | Similar tasks needed before the agent writes a skill. |
+| `learning.enabled` | `true` | After a larger task, let a model look whether it is worth a new skill or a better one. |
+| `learning.min_tool_calls` | `8` | A task counts as larger from this many tool calls. One that a check sent back counts as well. |
+| `learning.reviews_per_day` | `3` | Reviews in 24 hours at most. Each is one or two short model calls. |
+| `learning.approval` | `"outside"` | Which skills written by the agent wait for your approval: outside = those from work with content from outside, always = all, never = none. One of: outside, always, never. |
 | `conversations.summarize_after_messages` | `8` | Update a conversation's record after this many new messages. |
 | `conversations.summarize_idle_minutes` | `15` | Also update it once the conversation has been quiet this long. |
 | `conversations.compact_idle_minutes` | `30` | After this long without a message a chat is shortened: the next answer gets the summary and the last messages, not everything. 0 turns it off. |

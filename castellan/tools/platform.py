@@ -170,17 +170,17 @@ def register(reg: Registry) -> None:
         return ctx.app.skills.load(name)
 
     @reg.tool("save_skill", "skills", "Create or improve a reusable skill. It is validated (scripts must parse, scripts/test.sh must pass), "
-              "versioned and enabled right away. Do not put credentials in skills. Tool scripts read their arguments as JSON on stdin.",
+              "versioned and enabled right away, or after the owner's approval if this task read outside content. Do not put credentials in skills. Tool scripts read their arguments as JSON on stdin.",
               params(["name", "description", "instructions"], name="lowercase-with-hyphens", description="What it does and when to use it",
                      instructions="Markdown instructions", note="What changed", files={"type": "object", "additionalProperties": {"type": "string"},
                                                                                          "description": "Relative path -> content, e.g. scripts/check.sh"},
                      tools={"type": "array", "items": params(["name", "description", "script"], name="snake_case", description="What it does",
                                                              script="scripts/file.sh", parameters={"type": "object"})}))
     async def save_skill(ctx, name, description, instructions, note="", files=None, tools=None):
-        if ctx.tainted:
-            note = (note + " (written after reading outside content)").strip()
-        done = await ctx.app.skills.save(name, description, instructions, files, tools, note)
-        ctx.app.db.audit(f"agent:{ctx.agent}", "skill.save", f"{name} v{done['version']} {note}")
+        outside = ctx.tainted or ctx.app.learning.outside(ctx.task)
+        done = await ctx.app.learning.save(name, description, instructions, files, tools, note, outside, f"agent:{ctx.agent}", ctx.task)
+        if "pending" in done:
+            return f"{name} is checked but not in use yet. Request {done['pending']} waits for the owner's approval. Do not wait for it."
         return f"Saved {name} version {done['version']}"
 
     # Scheduling
