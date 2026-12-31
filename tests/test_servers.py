@@ -2,10 +2,12 @@
 import asyncio
 import getpass
 import json
+import os
 import shutil
 import socket
 import subprocess
 import time
+from pathlib import Path
 
 import pytest
 
@@ -17,6 +19,7 @@ from castellan.tools.registry import RunContext, ToolSession
 SSHD = shutil.which("sshd", path="/usr/sbin:/usr/local/sbin:/opt/homebrew/sbin:/usr/bin")
 needs_sshd = pytest.mark.skipif(not (SSHD and shutil.which("ssh")), reason="needs sshd")
 ME = getpass.getuser()
+ROOT = os.geteuid() == 0
 
 
 class Sshd:
@@ -37,6 +40,8 @@ class Sshd:
         conf.write_text(f'Port {self.port}\nListenAddress 127.0.0.1\nHostKey "{key}"\nAuthorizedKeysFile "{self.keys}"\nStrictModes no\nUsePAM no\n'
                         f'PasswordAuthentication no\nPidFile none\n')
         self.stop()
+        if ROOT:  # sshd wants it then; the system makes it only when its own SSH service starts
+            Path("/run/sshd").mkdir(mode=0o755, exist_ok=True)
         self.proc = subprocess.Popen([SSHD, "-D", "-e", "-f", str(conf)], stderr=open(self.folder / "log", "a"))
         for _ in range(200):
             with socket.socket() as s:
@@ -199,6 +204,7 @@ async def test_plain_reasons_for_failures(ready, sshd):
 
 # Rights
 @needs_sshd
+@pytest.mark.skipif(ROOT, reason="signs in as the test user, and root cannot have these rights")
 @pytest.mark.parametrize("probe,ok", [("1000 none users adm", True), ("0 none root", False), ("1000 sudo users", False), ("1000 none users docker", False)])
 async def test_look_only_needs_an_account_without_root(ready, monkeypatch, tmp_path, probe, ok):
     app = await ready("look")
@@ -325,7 +331,7 @@ async def test_the_dashboard(make_app, sshd, monkeypatch, tmp_path):
     app.cfg.secrets.set("DASHBOARD_PASSWORD_HASH", hash_password("correct horse"))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(create_api(app)), base_url="http://localhost:8787", headers={"X-Castellan": "1"}, timeout=30) as web:
         await web.post("/api/login", json={"password": "correct horse"})
-        new = {"create": True, "values": {"address": "127.0.0.1", "port": sshd.port, "user": ME, "rights": "look", "agents": ["*"], "note": "", "enabled": True}}
+        new = {"create": True, "values": {"address": "127.0.0.1", "port": sshd.port, "user": ME, "rights": "full" if ROOT else "look", "agents": ["*"], "note": "", "enabled": True}}
         assert (await web.put("/api/servers/web", json=new)).status_code == 200
         assert "already" in (await web.put("/api/servers/web", json=new)).json()["detail"]
         assert "on its own" in (await web.put("/api/servers/web", json={"values": {"host_key": "x"}})).json()["detail"]
