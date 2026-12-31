@@ -26,6 +26,7 @@
 | Container image, with and without a browser | `docker/check.sh` with the real Compose file on arm64, and the plain one on amd64 by emulation: first start, password, sign-in, `castellan verify`, a chat with a stand-in for Ollama and without Claude Code, crash, restart on request, replaced container, database upgrade and going back. The real Claude Code and Codex were installed into the volume and were still there in a new container |
 | Release of the image | The script that names and joins the images, against a local registry |
 | Update, undoing a broken update, uninstall | Automated tests with a real Git repository in a temporary folder and a running agent; systemd is played by a script, Discord is not connected |
+| Updating an installation from before MCP servers, containers and Telegram (`70e7890`), undoing that, and repeating it | By hand on Debian 13 (arm64) with a real systemd, installed as root, with hardly any data and without Discord or a sign-in |
 | The test suite on a machine where Castellan is installed | Run as root and as a normal user with `sudo` in a container, with a dummy unit file and a `systemctl` that only writes down its calls: there were none. The suite of 30 December 2026 had stopped a live service this way |
 | A second copy of Castellan does not update, remove or replace the service of the first | Automated tests; on macOS with a real launchd file, but without loading it |
 
