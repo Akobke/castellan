@@ -38,6 +38,7 @@ One Python process (asyncio) with a SQLite database. No broker and no second ser
 | `mcp_client.py` | The other direction: connects to outside MCP servers and puts their tools in the registry, one task per server |
 | `tools/manage.py`, `skills_builtin/castellan/` | Looking at and changing Castellan in plain words |
 | `telegram_bot.py`, `telegram_api.py`, `telegram_text.py`, `pairing.py` | Telegram: polling and the private chat, the calls to its API, formatting, and the one-time code |
+| `learning.py` | After a larger task: is there a skill in it? Every skill a model writes is saved through it, after approval where that is needed |
 | `container.py`, `Dockerfile`, `compose.yaml`, `docker/` | What differs in a container; the image, its check and its release |
 | `selfdev.py`, `scripts/bootguard.py` | Self-updates in a worktree, tests, approval, rollback |
 | `web/` | API and the built dashboard |

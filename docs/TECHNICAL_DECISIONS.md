@@ -25,6 +25,8 @@
 | A backup before every database upgrade | Older versions cannot read a newer database | The first start after some updates takes longer |
 | Several chat platforms at once; notes, `#channel` routes and thinking stay on the one with a server | Each conversation has one place, and nothing is written twice | Without Discord there are no notes channels |
 | Texts are written with Discord's formatting everywhere | One internal format; another platform converts it | Its converter has to know that format |
+| The look back after a task is one model call without tools, on a redacted record | Cheap, and a record with hostile text in it can propose a skill at most | It writes instructions only, no scripts |
+| Skills from work with outside content wait for approval, unrun | A web page must not write lasting instructions | It relies on the record of what was read: a page fetched with `curl` in the shell is not recognised |
 | Telegram by long polling | No open port and no public address | One program per bot; Telegram keeps messages for 24 hours |
 | Pairing with a code instead of typing an ID | The ID comes from Telegram itself, so no typing error locks you out or lets someone in | Needs the terminal once |
 | Answers in Telegram are written as drafts | Nothing half-finished stays after a crash, and the notification comes with the answer | A draft disappears after 30 seconds if it is not renewed |

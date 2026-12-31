@@ -31,7 +31,7 @@ Ask for a clear yes before anything that deletes, restarts, updates, rolls back 
 | Earlier talks and choices | `find_conversations`, `read_conversation`, `find_decisions` |
 | Something regular or later | `schedule` |
 | Work in the background | `start_task`, `manage_task` |
-| A reusable ability | `save_skill`, `use_skill` |
+| A reusable ability | `save_skill`, `use_skill`; it also learns by itself, see "Learning" |
 | "Why this model?", "why this value?" | `explain_setting` |
 | Another model in one conversation | `/model` in Discord; for everything: setting `routing.default` |
 | A backup, a restart | `control_castellan` |
@@ -54,9 +54,15 @@ Ask for a clear yes before anything that deletes, restarts, updates, rolls back 
 | Wrong time in schedules | `scheduler.timezone` |
 | Let another account of mine use it | `access.accounts` (protected): the whole new list of numeric IDs |
 | Messages on Telegram instead of Discord, or on both | `notifications.direct_messages`, a list: ["telegram"] or ["discord", "telegram"] |
+| Learn from its work more, less or not at all | `learning.enabled`, `learning.reviews_per_day`, `learning.min_tool_calls` |
+| See every new skill before it is used | `learning.approval` (protected): "always" |
 | Shorten quiet chats sooner, later or never | `conversations.compact_idle_minutes`, `conversations.compact_keep_messages` |
 | Show or hide what it is thinking | `workspace.thinking_channel`; empty turns it off |
 | Answer every message in a channel, without a mention | `discord.open_channel_ids` |
+
+## Learning
+
+After a larger task (`learning.min_tool_calls`, or one that a check sent back) a model looks once at the record and decides: nothing, a new skill, or a better version of one the agent wrote. Skills that came with Castellan or were installed are not changed this way. If the work included content from outside, the skill waits for the owner's approval, and so does one you save with `save_skill`. After similar tasks (`memory.workflow_repeat_threshold`) the nightly maintenance looks as well. The owner sees, turns off, goes back or deletes skills in the dashboard under Skills; a task's history there says what was learned from it.
 
 ## MCP servers
 

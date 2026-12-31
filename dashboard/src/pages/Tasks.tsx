@@ -72,6 +72,8 @@ const describe = (e: Row): string => {
     case "verification": return d.achieved ? "Check passed" : `Check found gaps: ${(d.gaps ?? []).join("; ")}`;
     case "plan": return `Planned ${d.steps?.length ?? 0} steps`;
     case "resumed": return `Continued from the last checkpoint (${d.provider})`;
+    case "learning": return "Looked at what can be learned from this";
+    case "learned": return d.skill ? `${d.decision === "new" ? "Wrote the skill" : "Improved the skill"} ${d.skill}: ${d.reason}` : `Nothing to keep as a skill${d.reason ? `: ${d.reason}` : ""}`;
     case "answer": return `You answered: ${d.text}`;
     default: return e.type.replaceAll("_", " ");
   }
