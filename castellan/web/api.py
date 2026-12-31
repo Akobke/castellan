@@ -16,10 +16,12 @@ import uvicorn
 from fastapi import Body, FastAPI, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
-from .. import __version__, backup, log
+from .. import __version__, backup, container, log
 from ..access import OWNER
 from ..commands import read_logs
-from ..config import SECRET_KEYS, ConfigError
+from ..config import ConfigError
+from ..mcp_client import agents_without_group
+from ..schema import SECRET_NAME
 from ..providers.base import LABELS, ProviderError
 from ..schema import CATEGORIES
 from ..tools import workspace
@@ -140,13 +142,13 @@ def create_api(app) -> FastAPI:
                 "active": db.all("SELECT id, title, state, role, model_used, kind, parent_id, depth, wait_reason, question, updated FROM tasks "
                                  "WHERE state NOT IN ('completed','failed','cancelled') ORDER BY created DESC LIMIT 30"),
                 "activity": activity, "providers": await provider_state(), "system": system_stats(), "usage": usage(),
-                "components": app.component_status(), "discord": app.discord.state if app.discord else "not started",
+                "components": app.component_status(), "platforms": app.surfaces.status(),
                 "heartbeat": app.heartbeat.last or db.setting("heartbeat.last")}
 
     @api.get("/api/system")
     async def system():
         return {**system_stats(), "components": app.component_status(), "providers": await provider_state(),
-                "database_bytes": cfg.db_path.stat().st_size, "discord": app.discord.state if app.discord else "not started"}
+                "database_bytes": cfg.db_path.stat().st_size, "platforms": app.surfaces.status()}
 
     @api.get("/api/events")
     async def events(request: Request):
@@ -316,6 +318,10 @@ def create_api(app) -> FastAPI:
         db.audit("dashboard", "skill.remove", name)
         return {"ok": True}
 
+    @api.get("/api/mcp")
+    async def mcp_servers():
+        return {"servers": app.mcp_client.listing(), "agents_without": agents_without_group(cfg) if cfg.get("mcp.servers") else []}
+
     # Schedule
     @api.get("/api/jobs")
     async def jobs():
@@ -387,7 +393,7 @@ def create_api(app) -> FastAPI:
     # Settings
     @api.get("/api/settings")
     async def settings():
-        return {"secrets": {k: bool(cfg.secrets.get(k)) for k in SECRET_KEYS}, "settings": exact(cfg.describe()),
+        return {"secrets": {k: bool(cfg.secrets.get(k)) for k in cfg.secrets.names()}, "settings": exact(cfg.describe()),
                 "folders": {"config": str(cfg.config_dir), "data": str(cfg.home), "logs": str(cfg.log_dir)}, "self_update": app.selfdev.status()}
 
     @api.patch("/api/settings")
@@ -491,7 +497,7 @@ def create_api(app) -> FastAPI:
     @api.get("/api/conversations/{ident}")
     async def conversation(ident: str):
         conv = app.conversations.allowed(OWNER, ident)
-        return {**conv, "record": app.conversations.render(conv), "url": app.surface.link(conv),
+        return {**conv, "record": app.conversations.render(conv), "url": app.surfaces.link(conv),
                 "messages": db.all("SELECT id, role, content, author, author_name, created, model, task_id FROM messages WHERE conversation_id=? ORDER BY id DESC LIMIT 100", (ident,))[::-1]}
 
     @api.get("/api/conversations/{ident}/export")
@@ -555,10 +561,10 @@ def create_api(app) -> FastAPI:
             sessions.revoke_all()
             response.set_cookie(COOKIE, sessions.create(request.client.host if request.client else ""), httponly=True, samesite="strict",
                                 secure=request.url.scheme == "https", path="/")
-        elif name in ("DISCORD_TOKEN", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY"):
-            cfg.secrets.set(name, value.strip())
+        elif name in ("DISCORD_TOKEN", "TELEGRAM_TOKEN", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY") or SECRET_NAME.fullmatch(name):
             log.register_secrets([value.strip()])
-            app.router._health.clear()
+            cfg.secrets.set(name, value.strip())
+            app.secrets_changed()
         else:
             raise HTTPException(404, "unknown secret")
         db.audit("dashboard", "secret.set", name)
@@ -657,7 +663,7 @@ def create_api(app) -> FastAPI:
 
 
 async def serve(app) -> None:
-    host, port = app.cfg.get("dashboard.host"), int(app.cfg.get("dashboard.port"))
+    host, port = container.dashboard_address(app.cfg)
     server = uvicorn.Server(uvicorn.Config(create_api(app), host=host, port=port, log_config=None, access_log=False, lifespan="off",
                                            timeout_graceful_shutdown=3))
     server.capture_signals = contextlib.nullcontext  # the application owns signal handling

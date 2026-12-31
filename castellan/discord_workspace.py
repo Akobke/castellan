@@ -49,7 +49,8 @@ def digits(ref: str) -> int:
 
 
 class DiscordWorkspace(Surface):
-    name = "discord"
+    name, label = "discord", "Discord"
+    can = frozenset({"channels", "threads"})
     client: discord.Client | None = None
 
     def guild(self) -> discord.Guild:
@@ -274,7 +275,10 @@ class DiscordWorkspace(Surface):
                 out += [f"    thread {t.name} ({t.id})" for t in getattr(channel, "threads", []) if not t.archived]
         return "\n".join(out)
 
+    def server_id(self) -> str:
+        return str(self.cfg.get("discord.guild_id"))
+
     def link(self, conversation: dict) -> str:
-        if conversation["channel"] != "discord":
+        if conversation["channel"] != self.name:
             return ""
         return f"https://discord.com/channels/{conversation['guild_id'] or '@me'}/{conversation['external_id'].partition(':')[0]}"

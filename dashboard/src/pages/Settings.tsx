@@ -5,10 +5,10 @@ import { Files } from "./Files";
 
 const TITLES: Record<string, string> = {
   "agent/preferences.yaml": "Agent", "security/access-control.yaml": "Access", "security/policies.yaml": "Approvals and locks", "providers/providers.yaml": "Providers", "providers/routing.yaml": "Routing",
-  "discord/discord.yaml": "Discord", "discord/workspace.yaml": "Discord server layout", "discord/notifications.yaml": "Notifications and digest", "tools/tools.yaml": "Tools and browser", "memory/memory.yaml": "Memory and conversations",
+  "discord/discord.yaml": "Discord", "telegram/telegram.yaml": "Telegram", "discord/workspace.yaml": "Discord server layout", "discord/notifications.yaml": "Notifications and digest", "tools/tools.yaml": "Tools and browser", "tools/mcp.yaml": "Outside MCP servers", "memory/memory.yaml": "Memory and conversations",
   "tasks/tasks.yaml": "Tasks and queue", "tasks/scheduling.yaml": "Heartbeat and schedule", "system/system.yaml": "Dashboard and retention",
 };
-const SECRETS: [string, string, string?][] = [["DISCORD_TOKEN", "Discord bot token"], ["OPENROUTER_API_KEY", "OpenRouter key"], ["ANTHROPIC_API_KEY", "Anthropic API key", "Storing it changes nothing by itself. API billing also needs your confirmation under Models."], ["DASHBOARD_PASSWORD", "Dashboard password", "At least 10 characters. Signs out every other session."]];
+const SECRETS: [string, string, string?][] = [["DISCORD_TOKEN", "Discord bot token"], ["TELEGRAM_TOKEN", "Telegram bot token", "Then run castellan telegram-pair on the machine."], ["OPENROUTER_API_KEY", "OpenRouter key"], ["ANTHROPIC_API_KEY", "Anthropic API key", "Storing it changes nothing by itself. API billing also needs your confirmation under Models."], ["DASHBOARD_PASSWORD", "Dashboard password", "At least 10 characters. Signs out every other session."]];
 const words = (path: string) => { const w = path.split(".")[1].replaceAll("_", " ").replace(/\b(id|ids|usd|url|mb|dm)\b/g, (x) => x === "ids" ? "IDs" : x === "usd" ? "($)" : x.toUpperCase()).replace(/ s$/, " (seconds)").replace(/ MS$| ms$/, " (milliseconds)"); return w; };
 
 function Setting({ s, save }: { s: Row; save: (path: string, v: unknown) => Promise<boolean> }) {
@@ -42,6 +42,14 @@ function Secret({ item: [name, label, hint], set, reload }: { item: (typeof SECR
     <Field label={label} hint={hint}><div className="row nowrap"><input type="password" autoComplete="new-password" placeholder={set ? "Stored. Enter a new one to replace it." : "Not set"} value={value} onChange={(e) => setValue(e.target.value)} /><button disabled={!value}>Store</button></div></Field></form>;
 }
 
+/** A secret for an outside MCP server, which the owner names. */
+function NewSecret({ reload }: { reload: () => void }) {
+  const { run } = useActions();
+  const [name, setName] = useState(""), [value, setValue] = useState("");
+  return <form onSubmit={async (e) => { e.preventDefault(); if (await run(() => api(`secrets/${name}`, "PUT", { value }), `${name} stored`)) { setName(""); setValue(""); reload(); } }}>
+    <Field label="New secret for an MCP server" hint="A name such as MCP_GITHUB. Use it in tools/mcp.yaml as {secret: MCP_GITHUB}."><div className="row nowrap"><input style={{ minWidth: 0 }} aria-label="Name" placeholder="MCP_NAME" value={name} onChange={(e) => setName(e.target.value.toUpperCase())} /><input style={{ minWidth: 0 }} type="password" aria-label="Value" autoComplete="new-password" value={value} onChange={(e) => setValue(e.target.value)} /><button style={{ flexShrink: 0 }} disabled={!value || !/^MCP_[A-Z0-9_]{1,40}$/.test(name)}>Store</button></div></Field></form>;
+}
+
 export function Settings() {
   const { data, error, reload } = useApi("settings", ["settings"]);
   const { run } = useActions();
@@ -55,6 +63,8 @@ export function Settings() {
     <Tabs label="Part" value={tab} options={[["options", "Options"], ["files", "Files"], ["credentials", "Credentials"]]} onChange={(t) => { location.hash = `#/settings/${t}`; }} />
     {tab === "files" ? <Files open={route[2]} /> : tab === "credentials" ? <div className="settings"><Section title="Credentials" aside={<Status ok>Never in configuration files, backups or logs</Status>}>
       {SECRETS.map((s) => <Secret key={s[0]} item={s} set={data.secrets[s[0] === "DASHBOARD_PASSWORD" ? "DASHBOARD_PASSWORD_HASH" : s[0]]} reload={reload} />)}
+      {Object.keys(data.secrets).filter((k) => k.startsWith("MCP_")).map((k) => <Secret key={k} item={[k, k, "Used by an outside MCP server."]} set reload={reload} />)}
+      <NewSecret reload={reload} />
       <p className="hint">Claude signs in separately. On the host, run <code>claude auth login</code>. Castellan never reads or stores that login.</p></Section>
       <Section title="Folders"><dl className="facts folders"><dt>Configuration</dt><dd><code>{data.folders.config}</code></dd><dt>Data</dt><dd><code>{data.folders.data}</code></dd><dt>Logs</dt><dd><code>{data.folders.logs}</code></dd></dl></Section></div>
       : <div className="settings"><div className="filters"><input type="search" aria-label="Find a setting" placeholder="Find a setting" value={q} onChange={(e) => setQ(e.target.value)} /><label className="check"><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} />Only what I changed</label></div>

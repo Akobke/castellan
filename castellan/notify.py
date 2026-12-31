@@ -9,8 +9,10 @@ from zoneinfo import ZoneInfo
 from . import log
 from .conversations import bullets
 from .schema import SEVERITIES
+from .surface import PLATFORMS
 
 logger = log.get("notify")
+OUTAGE = 86400  # after this long without a connection, important messages take another platform
 
 
 class Notifier:
@@ -42,30 +44,80 @@ class Notifier:
         if SEVERITIES.index(severity) < SEVERITIES.index(self.cfg.get("notifications.min_severity")):
             return 0
         conv = self.app.conversations.load(conversation_id or (task or {}).get("conversation_id"))
-        targets: dict[str, None] = {}
+        targets: dict[tuple[str, str], None] = {}  # (platform, place); no platform means that queue() decides
         member = bool(task) and task["creator"] != "owner"
         for route in ["thread"] if member else self.cfg.get("notifications.routes").get(event, ["dm"]):
             if route == "thread":
-                if conv and conv["channel"] == "discord":
-                    targets[conv["external_id"]] = None
+                if conv and self.app.surfaces.owns(conv):
+                    targets[(conv["channel"], conv["external_id"])] = None
                 elif conv:
                     self.app.conversations.message(conv, "assistant", f"{title}\n{text}".strip(), author="agent")
                 elif not member:
-                    targets[""] = None
+                    targets[("", "")] = None
             else:
-                targets["" if route == "dm" else route] = None
+                targets[("", "" if route == "dm" else route)] = None
         payload = {"text": text, "title": title, "task_id": task["id"] if task else "", "kind": "notice", "state": state or (task["state"] if task else ""),
                    "severity": severity, "buttons": buttons or []}
         hold = 0 if severity == "critical" else self.quiet_until()
-        for target in targets:
+        for channel, target in targets:
             extra = target.startswith("#") and (len(targets) > 1 or event == "decision")  # nothing is lost if this channel is missing
-            self.queue(target, payload, not_before=hold, private=not member and not extra)
+            self.queue(target, payload, not_before=hold, private=not member and not extra, channel=channel)
         return len(targets)
 
-    def queue(self, target: str, payload: dict, not_before: float = 0, private: bool = True) -> None:
-        """`private` messages that lose their channel go to the owner. A member's message never does."""
-        self.db.insert("outbox", channel="discord", target=target, payload=payload, not_before=not_before, private=int(private), created=time.time())
+    def queue(self, target: str, payload: dict, not_before: float = 0, private: bool = True, channel: str = "", skip: str = "") -> None:
+        """`private` messages that lose their place go to the owner. A member's message never does. Without a `channel` (the platform),
+        '' goes to the owner's direct messages, on each platform chosen for them except `skip`, and '#name' to the server."""
+        server = self.app.surfaces.channels().name
+        places = [channel] if channel else self.direct() if not target else [server if server != "none" else next(iter(PLATFORMS))]
+        now = time.time()
+        for place in places:
+            if place != skip:
+                self.db.insert("outbox", channel=place, target=target, payload=payload, not_before=not_before, private=int(private), created=now)
+        self.settle(drop=False)
         self.app.bus.publish("outbox")
+
+    def direct(self) -> list[str]:
+        """The platforms for the owner's direct messages. One that is not set up is replaced by one that is."""
+        chosen, ready = self.cfg.get("notifications.direct_messages"), [s.name for s in self.app.surfaces if s.configured()]
+        return [n for n in chosen if n in ready] or ready[:1] or chosen[:1]
+
+    @staticmethod
+    def important(row: dict) -> bool:
+        """Approvals, questions, failures, results, files, and what is marked as high or critical."""
+        payload = json.loads(row["payload"])
+        return bool(row["private"]) and bool(payload["kind"] != "notice" or payload.get("buttons") or payload.get("severity") in ("high", "critical")
+                                             or payload["state"] in ("completed", "failed"))
+
+    def settle(self, drop: bool = True) -> int:
+        """Nothing waits forever for a platform that is not set up: important messages go to the owner on another one, the rest is dropped.
+        Messages for a platform that is only disconnected wait; after a day the important ones take another way too."""
+        surfaces, dropped = self.app.surfaces, 0
+        if not surfaces:
+            return 0
+        for channel in [r["channel"] for r in self.db.all("SELECT DISTINCT channel FROM outbox WHERE status='pending'")]:
+            surface = surfaces.get(channel)
+            missing = surface.name == "none" or not surface.configured()
+            if not missing and surface.connected():
+                continue
+            ways = [n for n in dict.fromkeys([*self.direct(), *(s.name for s in surfaces)]) if n != channel and surfaces.get(n).configured()]
+            if not missing:
+                ways = [n for n in ways if surfaces.get(n).connected()]
+                if not ways:
+                    continue
+            since = time.time() if missing else time.time() - OUTAGE
+            for row in self.db.all("SELECT * FROM outbox WHERE channel=? AND status='pending' AND MAX(created, CASE WHEN ? THEN 0 ELSE not_before END)<=? ORDER BY id",
+                                   (channel, int(missing), since)):
+                if ways and self.important(row):
+                    there = self.db.scalar("SELECT 1 FROM outbox WHERE channel=? AND target='' AND payload=? AND ABS(created-?)<5", (ways[0], row["payload"], row["created"]))
+                    self.db.update("outbox", {"id": row["id"]}, **({"status": "dropped", "error": f"also sent through {ways[0]}"} if there else
+                                                                  {"channel": ways[0], "target": "", "attempts": 0,
+                                                                   "payload": {k: v for k, v in json.loads(row["payload"]).items() if k != "done"}}))
+                elif missing and drop:
+                    self.db.update("outbox", {"id": row["id"]}, status="dropped", error=f"{PLATFORMS.get(channel, (channel,))[0]} is not set up")
+                    dropped += 1
+        if dropped:
+            log.event(logger, "messages dropped, their chat platform is not set up", count=dropped)
+        return dropped
 
     # Digest
     def digest(self, hours: float = 24) -> str:

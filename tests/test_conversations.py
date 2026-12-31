@@ -92,6 +92,7 @@ async def test_only_decisions_from_shared_places_are_announced(app, visibility, 
 
 async def test_finished_task_threads_are_archived_and_can_be_reopened(app):
     class Surface:
+        name, can = "discord", frozenset({"channels", "threads"})
         calls = []
 
         def connected(self):
@@ -102,7 +103,7 @@ async def test_finished_task_threads_are_archived_and_can_be_reopened(app):
 
         def link(self, conv):
             return ""
-    app.surface = Surface()
+    app.surfaces.add(Surface())
     ids = {}
     for name, state in (("old", "completed"), ("busy", "waiting")):
         conv = app.conversations.open("discord", {"old": "41", "busy": "42"}[name], name, "thread", "owner")

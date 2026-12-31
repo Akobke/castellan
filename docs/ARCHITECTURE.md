@@ -1,9 +1,9 @@
 # Architecture
 
-One Python process (asyncio) with a SQLite database. No broker, no container, no second service to keep alive.
+One Python process (asyncio) with a SQLite database. No broker and no second service to keep alive.
 
 ```
- Discord        Dashboard (React)      Command line
+ Discord, Telegram   Dashboard (React)      Command line
     \                |                     /
      Access: who is this, what may they do            access.py
                      |
@@ -29,12 +29,16 @@ One Python process (asyncio) with a SQLite database. No broker, no container, no
 | `signin.py` | Signing in to a plan again through the provider's own program |
 | `memory.py` | Long-term memory: scopes, hybrid search, merging, decay |
 | `conversations.py` | Records, event history, summaries, search, decisions, bookmarks, projects |
-| `surface.py`, `discord_workspace.py`, `discord_bot.py`, `discord_commands.py` | The interface that places are created through, and its Discord implementation |
+| `surface.py`, `discord_workspace.py`, `discord_bot.py`, `discord_commands.py` | What a chat platform is and can do, the ones in use, and Discord |
 | `thinking.py` | The #thinking channel: what agents say between steps, one message per piece of work |
 | `notify.py` | Routes, severity, quiet hours, digest, outbox |
 | `heartbeat.py`, `scheduler.py` | Checks without a model, standing instructions, cron and one-time jobs, upkeep |
 | `verify.py` | Checks after an update, including a test message in a temporary home with a stand-in model |
+| `mcp.py` | Lends Castellan's tools to the Claude and Codex programs |
+| `mcp_client.py` | The other direction: connects to outside MCP servers and puts their tools in the registry, one task per server |
 | `tools/manage.py`, `skills_builtin/castellan/` | Looking at and changing Castellan in plain words |
+| `telegram_bot.py`, `telegram_api.py`, `telegram_text.py`, `pairing.py` | Telegram: polling and the private chat, the calls to its API, formatting, and the one-time code |
+| `container.py`, `Dockerfile`, `compose.yaml`, `docker/` | What differs in a container; the image, its check and its release |
 | `selfdev.py`, `scripts/bootguard.py` | Self-updates in a worktree, tests, approval, rollback |
 | `web/` | API and the built dashboard |
 
@@ -59,7 +63,8 @@ Backups are consistent copies made while running. They contain configuration, da
 | Usage limit | Checkpoint, wait until the reported reset or a regular check, continue in the same place |
 | Provider down, network gone | Growing pauses; interactive messages may move to another provider, tasks only where configured |
 | Sign-in expired | Waits, tells the owner what to run, checks again |
-| Discord gone | Work goes on; messages wait in the outbox; missed messages are read after the reconnect |
+| Discord gone | Work goes on; messages wait in the outbox; missed messages are read after the reconnect. After a day the important ones go to your direct messages on another platform, if one is connected |
+| No chat platform set up | Work goes on in the dashboard. Messages for a platform are marked as dropped after a minute instead of waiting; results stay in the task and conversation records, approvals in the dashboard |
 | Channel deleted | Records stay; messages go to the owner directly |
 | Crash or reboot | The service manager restarts; tasks go back into the queue; five times at most |
 | Invalid configuration | The last working version stays |

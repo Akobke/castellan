@@ -14,7 +14,11 @@ import subprocess
 import sys
 import tempfile
 import time
+from functools import partial
 from pathlib import Path
+
+from . import container
+from .surface import PLATFORMS
 
 SOURCE = Path(__file__).resolve().parent.parent
 KEPT = ("conversations", "messages", "projects", "decisions")  # nothing in the program deletes these
@@ -30,6 +34,8 @@ def counts(path: Path) -> dict[str, int]:
 
 
 def commit(ref: str = "HEAD") -> str:
+    if container.inside():
+        return container.commit()
     done = subprocess.run(["git", "rev-parse", ref], cwd=SOURCE, capture_output=True, text=True)
     return done.stdout.strip() if done.returncode == 0 else ""
 
@@ -98,30 +104,44 @@ def service(cfg, wait: float = 0) -> Result:
         time.sleep(0.5)
 
 
-def discord(cfg, wait: float = 0) -> Result:
-    if not (cfg.get("discord.enabled") and cfg.secrets.get("DISCORD_TOKEN") and cfg.get("access.owner_id")):
-        return "Discord", True, "not configured"
+def platform_state(state: dict | None, name: str) -> dict:
+    """One chat platform as the running agent wrote it down. Earlier versions wrote only about Discord."""
+    old = {"state": state["discord"], "connected": state["discord_connected"]} if state and name == "discord" else None
+    return (state or {}).get("platforms", {}).get(name) or old or {"state": "not started" if state else "the agent is not running", "connected": False}
+
+
+def connected(cfg, state: dict) -> bool:
+    """Every chat platform that is set up is connected."""
+    return all(platform_state(state, name)["connected"] for name, (_, ready) in PLATFORMS.items() if ready(cfg))
+
+
+def platform(cfg, name: str, wait: float = 0) -> Result:
+    label, ready = PLATFORMS[name]
+    if not ready(cfg):
+        return label, True, "not configured"
     until = time.time() + wait
     while True:
-        state = pulse(cfg)
-        if state and state["discord_connected"]:
-            return "Discord", True, state["discord"]
-        if time.time() >= until:
-            return "Discord", False, state["discord"] if state else "the agent is not running"
+        found = platform_state(pulse(cfg), name)
+        if found["connected"] or time.time() >= until:
+            return label, found["connected"], found["state"]
         time.sleep(0.5)
 
 
-def run(cfg, stage: str = "all", wait: float = 0, discord_optional: bool = False) -> int:
+def discord(cfg, wait: float = 0) -> Result:
+    return platform(cfg, "discord", wait)
+
+
+def run(cfg, stage: str = "all", wait: float = 0, chat_optional: bool = False) -> int:
     """stage: code (before the first start), stopped (without a running agent) or all."""
     checks = [chat] if stage == "code" else [lambda: configuration(cfg), lambda: database(cfg)]
     if stage == "all":
-        checks += [lambda: service(cfg, wait), lambda: discord(cfg, wait)]
+        checks += [lambda: service(cfg, wait), *(partial(platform, cfg, name, wait) for name in PLATFORMS)]
     if stage != "code":
         checks.append(chat)
     good = True
     for check in checks:
         name, ok, detail = check()
-        optional = name == "Discord" and discord_optional
+        optional = chat_optional and name in [label for label, _ in PLATFORMS.values()]
         print(f"{'ok      ' if ok else 'warning ' if optional else 'FAILED  '} {name}: {detail}", flush=True)
         good = good and (ok or optional)
     return 0 if good else 1

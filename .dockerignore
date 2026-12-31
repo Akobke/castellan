@@ -1,0 +1,10 @@
+# Only what the image needs. Everything else stays out, also files with credentials that happen to lie here.
+*
+!castellan
+!docker/castellan
+!docker/needs.py
+!pyproject.toml
+!README.md
+!LICENSE
+**/__pycache__
+**/*.pyc

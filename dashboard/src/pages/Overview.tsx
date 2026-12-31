@@ -74,7 +74,8 @@ export function Overview() {
       <Section title={down.length ? "Models need attention" : "Models"} aside={<a href="#/models">Choose model</a>}>
         <div className="lines">{data.providers.filter((p: Row) => p.name !== "local").map((p: Row) =>
           <div className="line top" key={p.name}><Status ok={p.ok} off={p.kind === "disabled"}>{p.name}</Status><span className="grow hint">{p.detail}</span></div>)}
-          <div className="line top"><Status ok={data.discord.startsWith("connected")} off={/disabled|needs|not started/.test(data.discord)}>discord</Status><span className="grow hint">{data.discord}</span></div></div>
+          {data.platforms.map((p: Row) =>
+            <div className="line top" key={p.name}><Status ok={p.connected} off={!p.configured}>{p.name}</Status><span className="grow hint">{p.state}</span></div>)}</div>
       </Section>
     </div>
   </Page>;

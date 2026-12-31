@@ -20,6 +20,7 @@ _PATTERNS = [
     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
     re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._\-]{16,}"),
     re.compile(r"[MN][A-Za-z\d]{23,}\.[\w-]{6}\.[\w-]{27,}"),  # Discord bot token
+    re.compile(r"\d{6,12}(?::|%3[Aa])[A-Za-z0-9_-]{30,}"),  # Telegram bot token, also inside an address
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S),
 ]
 _known: set[str] = set()
@@ -80,8 +81,10 @@ def setup(log_dir: Path, max_mb: int = 20, console: bool = True) -> None:
         stream = logging.StreamHandler(sys.stderr)
         stream.setFormatter(ConsoleFormatter())
         root.addHandler(stream)
-    for noisy in ("httpx", "httpcore", "uvicorn.access", "discord.gateway", "discord.client", "fastembed"):
+    for noisy in ("httpx", "httpcore", "httpx2", "httpcore2", "uvicorn.access", "discord.gateway", "discord.client", "fastembed"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
+    for quiet in ("mcp", "client"):  # the MCP SDK logs a traceback for every odd line of a server; mcp_client.py reports what matters
+        logging.getLogger(quiet).setLevel(logging.CRITICAL)
 
 
 def get(name: str) -> logging.Logger:

@@ -1,6 +1,7 @@
 """Backup, restore and export. Archives leave out credentials unless asked."""
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import shutil
@@ -11,7 +12,9 @@ import time
 import zlib
 from pathlib import Path
 
+from . import log
 from .config import CONFIG_MIGRATIONS, CONFIG_VERSION, ConfigError
+from .db import MIGRATIONS, Database
 
 FOLDERS = ("skills", "conversations", "projects", "members")  # inside the data folder
 SECRETS = "secrets/castellan.env"
@@ -41,6 +44,27 @@ def create(cfg, include_secrets: bool = False, target: Path | None = None, inclu
         dest.close()
         names = [*FOLDERS, *(["artifacts"] if include_artifacts else []), *([SECRETS] if include_secrets else [])]
         return _archive(target, [(copy, "castellan.db"), (cfg.config_dir, "config"), *((cfg.home / n, n) for n in names)])
+
+
+def open_database(cfg) -> Database:
+    """Open the database and bring it to this version. Before it changes, everything is backed up: older versions cannot read a newer database."""
+    db = Database(cfg.db_path)
+    try:
+        with open(cfg.dir("run") / "upgrade.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)  # a command and the service may start at the same time
+            version = db.scalar("PRAGMA user_version")
+            if 0 < version < len(MIGRATIONS):
+                try:
+                    target = create(cfg, target=cfg.dir("backups") / f"before-upgrade-from-v{version}-{time.strftime('%Y%m%d-%H%M%S')}.tar.gz")
+                except (OSError, sqlite3.Error, tarfile.TarError) as exc:
+                    raise RuntimeError(f"the database needs an upgrade, but the backup before it failed, so nothing was changed: {exc}") from exc
+                log.event(log.get("backup"), "backup before the database upgrade", file=target.name, version=version)
+            db.migrate()
+        cfg.db_path.chmod(0o600)
+    except BaseException:
+        db.close()
+        raise
+    return db
 
 
 def verify(cfg, archive: Path) -> str:

@@ -6,7 +6,7 @@ import pytest
 
 from castellan import cli
 from castellan.access import OWNER
-from castellan.schema import SETTINGS
+from castellan.schema import MCP_SERVER, SETTINGS
 from castellan.tools import RunContext, ToolSession
 from castellan.tools.workspace import PROTECTED
 
@@ -72,7 +72,7 @@ async def test_the_skill_matches_the_program(make_app):
     assert len(paths) > 20 and not paths - set(SETTINGS)
     tools = set(app.registry.tools)
     named = set(re.findall(r"`([a-z]+_[a-z_]+)`", text))
-    assert "inspect_castellan" in named and not named - tools
+    assert "inspect_castellan" in named and not named - tools - set(MCP_SERVER)
     for row in text.splitlines():
         if "(protected)" in row:
             assert all(p.startswith(PROTECTED) for p in re.findall(r"`([a-z_]+\.[a-z_]+)`", row))

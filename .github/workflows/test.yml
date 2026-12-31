@@ -48,6 +48,12 @@ jobs:
           printf 'a-password-for-ci\n' | ~/.local/bin/castellan set-password --stdin
           curl -fsS http://127.0.0.1:8787/api/session
           ~/.local/bin/castellan doctor || true
+      - name: The test suite leaves the installed service alone, also as root
+        run: |
+          state() { systemctl show castellan -p MainPID -p ActiveState -p ExecMainStartTimestampMonotonic; sha256sum /etc/systemd/system/castellan.service; }
+          before=$(state)
+          sudo -H env PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -q -n 4 -p no:cacheprovider
+          [ "$(state)" = "$before" ]
       - name: The service comes back after it is killed
         run: |
           before=$(pgrep -f "castellan serve" | head -1)
@@ -55,7 +61,10 @@ jobs:
           for i in $(seq 40); do sleep 1; now=$(pgrep -f "castellan serve" | head -1 || true); [ -n "$now" ] && [ "$now" != "$before" ] && curl -fsS http://127.0.0.1:8787/api/session && exit 0; done
           exit 1
       - name: Browser works
-        run: .venv/bin/python -m pytest -q -rs tests/test_browser.py | tee /dev/stderr | grep "2 passed"
+        run: |  # without a browser these tests are skipped, and that counts as a failure here
+          .venv/bin/python -m pytest -q -rs tests/test_browser.py > browser.log || { cat browser.log; exit 1; }
+          cat browser.log
+          if grep -q skipped browser.log; then exit 1; fi
       - name: Repairing an installation keeps the configuration
         run: |
           ~/.local/bin/castellan config set agent.name Beacon

@@ -80,3 +80,26 @@ async def test_browsing(home, site):
     again = Browser(cfg, Bus())  # cookies survive a restart, so logins do too
     assert "known visitor: yes" in (await again.act("open", url=site + "/hello"))[0]
     await again.stop()
+
+
+async def test_a_driver_that_does_not_start_is_explained(home, monkeypatch):
+    """As on a minimal Debian, where a library for it is missing. `castellan doctor` used to end with a traceback."""
+    api = pytest.importorskip("playwright.async_api")
+    from castellan import doctor
+
+    class Broken:
+        async def start(self):
+            raise Exception("Connection closed while reading from the driver")
+
+        __aenter__ = start
+
+        async def __aexit__(self, *args):
+            pass
+
+    monkeypatch.setattr(api, "async_playwright", Broken)
+    status, detail = await doctor._browser()
+    assert status == "warn" and "libatomic1" in detail and "playwright install" in detail
+    cfg = Config(home)
+    cfg.ensure_dirs()
+    with pytest.raises(BrowserError, match="libatomic1"):
+        await Browser(cfg, Bus())._session("x")

@@ -1,6 +1,6 @@
 description: Repository analysis, development, debugging, testing and Git
 category: coding
-tools: [host, web, memory, conversations, skill, skills, delegate, image, self, plan, files, owner]
+tools: [host, web, memory, conversations, skill, skills, delegate, image, self, plan, files, owner, mcp]
 instructions: |
   Read the relevant code before you change it and follow its conventions. Keep changes focused. Run the project's tests or a direct check
   and report the real output. Work on a branch; push only when the objective asks for it.

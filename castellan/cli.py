@@ -9,18 +9,17 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__
+from . import __version__, container
+from .backup import open_database
 from .config import Config
 from .db import Database
+from .schema import SECRET_NAME
 
 
 def _open() -> tuple[Config, Database]:
     cfg = Config()
     cfg.ensure_dirs()
-    db = Database(cfg.db_path)
-    db.migrate()
-    cfg.db_path.chmod(0o600)
-    return cfg, db
+    return cfg, open_database(cfg)
 
 
 def _running(cfg: Config) -> bool:
@@ -43,12 +42,17 @@ def main(argv: list[str] | None = None) -> None:
     password = sub.add_parser("set-password", help="set the dashboard password")
     password.add_argument("--stdin", action="store_true", help="read it from standard input")
     secret = sub.add_parser("set-secret", help="store a credential (value from a prompt or standard input)")
-    secret.add_argument("name", choices=["DISCORD_TOKEN", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY"])
+    secret.add_argument("name", help="DISCORD_TOKEN, TELEGRAM_TOKEN, OPENROUTER_API_KEY, ANTHROPIC_API_KEY, or MCP_<NAME> for an outside MCP server")
     owner = sub.add_parser("set-owner", help="set the Discord user ID that owns this agent")
     owner.add_argument("id")
     more = sub.add_parser("accounts", help="your other Discord accounts, with the same full access")
     more.add_argument("action", nargs="?", default="list", choices=["list", "add", "remove"])
     more.add_argument("id", nargs="?", default="")
+    outside = sub.add_parser("mcp", help="outside MCP servers, configured in tools/mcp.yaml").add_subparsers(dest="action", required=True)
+    outside.add_parser("list", help="servers, their state and the tools agents get from them")
+    outside.add_parser("test", help="connect to one server now and list its tools; starts its program for a moment").add_argument("name")
+    pair = sub.add_parser("telegram-pair", help="connect your Telegram account: prints a one-time code to send to the bot")
+    pair.add_argument("--remove", action="store_true", help="end the pairing; the bot then answers nobody")
     sub.add_parser("discord-invite", help="print the link that invites the bot with the permissions it needs")
     billing = sub.add_parser("api-billing", help="Anthropic API billing, which is off unless you enable it")
     billing.add_argument("action", choices=["status", "enable", "disable"])
@@ -85,8 +89,8 @@ def main(argv: list[str] | None = None) -> None:
     test = sub.add_parser("verify", help="check database, service, Discord and a test chat; costs and posts nothing")
     test.add_argument("--stage", choices=["code", "stopped", "all"], default="all", help="code: only the test chat; stopped: everything that needs no running agent")
     test.add_argument("--wait", type=float, default=0, help="seconds to wait for the service and Discord")
-    test.add_argument("--discord-optional", action="store_true", help="a missing Discord connection is only a warning")
-    test.add_argument("--was-connected", action="store_true", help="only say whether Discord is connected: yes, no or unknown")
+    test.add_argument("--discord-optional", action="store_true", help="a missing connection to a chat platform is only a warning")
+    test.add_argument("--was-connected", action="store_true", help="only say whether the chat platforms that are set up are connected: yes, no or unknown")
     update = sub.add_parser("self-update", help="manage a proposed self-update")
     update.add_argument("action", choices=["status", "apply", "rollback", "prepare"], help="prepare is used by update.sh")
     unit = sub.add_parser("service-file", help="print the service definition that install.sh installs")
@@ -118,7 +122,7 @@ def _dispatch(args) -> int | None:
         cfg = Config()
         if args.was_connected:
             state = verify.pulse(cfg)
-            print("unknown" if state is None else "yes" if state["discord_connected"] else "no")
+            print("unknown" if state is None else "yes" if verify.connected(cfg, state) else "no")
             return None
         return verify.run(cfg, args.stage, args.wait, args.discord_optional)
     if args.command == "service-file":
@@ -151,7 +155,11 @@ def _dispatch(args) -> int | None:
             cfg.secrets.set("DASHBOARD_PASSWORD_HASH", hash_password(value))
             db.execute("DELETE FROM web_sessions")
             print("Password set.")
+        elif args.command == "mcp":
+            return _mcp(cfg, args)
         elif args.command == "set-secret":
+            if args.name not in cfg.secrets.names() and not SECRET_NAME.fullmatch(args.name) or args.name == "DASHBOARD_PASSWORD_HASH":
+                raise ValueError("use DISCORD_TOKEN, TELEGRAM_TOKEN, OPENROUTER_API_KEY, ANTHROPIC_API_KEY, or MCP_<NAME> with capital letters, digits and _ (castellan set-password for the dashboard)")
             value = getpass.getpass(f"{args.name}: ") if sys.stdin.isatty() else sys.stdin.readline().strip()
             cfg.secrets.set(args.name, value.strip())
             print("Stored.")
@@ -174,6 +182,8 @@ def _dispatch(args) -> int | None:
                 cfg.configure({"access.accounts": more}, "cli")
                 db.audit("cli", "config.change", "access.accounts")
             print(f"{main or 'none'}  main account, gets the messages\n" + "".join(f"{i}  full access\n" for i in more), end="")
+        elif args.command == "telegram-pair":
+            return _pair(cfg, db, args.remove)
         elif args.command == "discord-invite":
             _invite(cfg)
         elif args.command == "api-billing":
@@ -204,6 +214,8 @@ def _dispatch(args) -> int | None:
             dev = App(cfg, db).selfdev
             if args.action == "status":
                 print(json.dumps(dev.status(), indent=2))
+            elif container.inside():
+                raise RuntimeError(container.UPDATE)
             elif args.action == "prepare":
                 if _running(cfg):  # a copy made now would miss what arrives until it stops
                     raise RuntimeError("the agent is still running; stop it first")
@@ -218,6 +230,86 @@ def _dispatch(args) -> int | None:
     finally:
         db.close()
     return None
+
+
+def _mcp(cfg: Config, args) -> int | None:
+    from . import log, mcp_client
+
+    log.register_secrets(cfg.secrets.values())
+    if args.action == "test":
+        server, problem = asyncio.run(mcp_client.probe(cfg, args.name))
+        for tool in server.tools:
+            print(f"{'+' if server.offered(tool.name) else '-'} {mcp_client.plain(tool.name, 100)}{' (only reads)' if server.reads_only(tool) else ''}: {mcp_client.plain(tool.description, 150)}")
+            if server.offered(tool.name):
+                try:
+                    mcp_client.clean_schema(tool.input_schema)
+                except ValueError as exc:
+                    print(f"  not usable: {exc}")
+        for line in server.stderr[-5:] if problem else []:
+            print(f"  it wrote: {line}")
+        if problem:
+            raise RuntimeError(f"{args.name}: {problem}")
+        offered = sum(server.offered(t.name) for t in server.tools)
+        print(f"\n{args.name} works. {offered} of {len(server.tools)} tools are allowed (+). Change allow_tools in tools/mcp.yaml to offer others.")
+        return None
+    running = mcp_client.running_state(cfg)
+    states = {s["name"]: s for s in running or []}
+    for name, conf in cfg.get("mcp.servers").items():
+        conf, state = mcp_client.settings(conf), states.get(name)
+        tools = [t["offered_as"] for t in state["tools"] if t["offered_as"]] if state else []
+        print(f"{name}  {conf['transport']}  {'off' if not conf['enabled'] else state['state'] if state else 'the agent is not running' if running is None else 'new'}"
+              + (f": {state['error']}" if state and state["error"] else ""))
+        print(f"  tools for agents: {', '.join(tools) or 'none'}" + ("" if conf["allow_tools"] else "  (allow_tools is empty; castellan mcp test shows what there is)"))
+        for tool in state["tools"] if state else []:
+            if tool["why_not"] not in ("", "denied", "not in allow_tools"):
+                print(f"  left out: {tool['name']}: {tool['why_not']}")
+    if not cfg.get("mcp.servers"):
+        print("No MCP servers are configured. docs/MCP.md shows how.")
+    elif missing := mcp_client.agents_without_group(cfg):
+        print(f"\nThese agents do not get the tools, because you edited their files before: {', '.join(missing)}.\nAdd mcp to the line `tools: [...]` in agents/<name>.yaml.")
+    return None
+
+
+def _pair(cfg: Config, db: Database, remove: bool) -> int | None:
+    from . import pairing, verify
+
+    if remove:
+        pairing.close(db)
+        cfg.configure({"access.telegram_id": 0}, "cli")
+        db.audit("cli", "config.change", "access.telegram_id")
+        print("The pairing has ended. The bot answers nobody.")
+        return None
+    token = cfg.secrets.get("TELEGRAM_TOKEN")
+    if not token:
+        raise ValueError("store the bot token first: castellan set-secret TELEGRAM_TOKEN (docs/TELEGRAM.md shows how to get one)")
+    until = time.time() + 20  # a running agent notices a new token within seconds
+    while (bot := db.setting("telegram.bot") or {}).get("id") != (int(token.partition(":")[0]) if token.partition(":")[0].isdigit() else -1):
+        state = verify.pulse(cfg)
+        if time.time() > until or not state:
+            why = verify.platform_state(state, "telegram")["state"]
+            raise ValueError(f"the bot is not connected ({why}). The agent must run, and the token must be right")
+        time.sleep(0.5)
+    if not verify.pulse(cfg):
+        raise ValueError("the agent is not running. Start it first")
+    if owner := cfg.get("access.telegram_id"):
+        print(f"The Telegram account {owner} is paired now. A new pairing replaces it.")
+    code = pairing.open_code(db)
+    print(f"Send this code to @{bot['username']} in Telegram within {pairing.MINUTES} minutes:\n\n    {code}\n\nOr open https://t.me/{bot['username']}?start={code} and press Start.\nWaiting…", flush=True)
+    tries = 0
+    try:
+        while (state := pairing.state(db))["open"]:
+            if state["tries"] != tries:
+                tries = state["tries"]
+                print(f"A wrong code arrived ({tries} of {pairing.TRIES}).", flush=True)
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        pairing.close(db)
+        raise
+    if done := state["done"]:
+        print(f"Paired with {done['name']} ({done['id']}). If that is not you, run: castellan telegram-pair --remove")
+        return None
+    pairing.close(db)
+    raise ValueError("too many wrong codes. Run the command again for a new one" if state["tries"] >= pairing.TRIES else "the code has expired. Run the command again for a new one")
 
 
 def _invite(cfg: Config) -> None:

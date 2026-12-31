@@ -6,7 +6,7 @@ import json
 import platform
 import time
 
-from .. import __version__, backup, log, verify
+from .. import __version__, backup, container, log, verify
 from ..schema import FILES
 from .registry import Registry, ToolResult, params
 from .workspace import PROTECTED
@@ -64,10 +64,13 @@ def register(reg: Registry) -> None:
         states = await app.router.health_all()
         return "\n".join([
             f"{cfg.get('agent.name')}, Castellan {__version__} ({(await asyncio.to_thread(verify.commit))[:7]}) on {platform.node()}, running since {_day(app.started)}",
-            f"Discord: {app.discord.state if getattr(app, 'discord', None) else 'not started'}",
+            *([f"{s.label}: {s.state}" for s in app.surfaces] or ["Chat platforms: not started"]),
             "Models: " + ", ".join(f"{n} {'ready' if h.ok else 'not ready'}" for n, h in states.items() if n != "local"),
+            "Outside MCP servers: " + ("; ".join(f"{m['name']} {m['state']}{', ' + m['error'] if m['error'] else ''}, {sum(bool(t['offered_as']) for t in m['tools'])} of {len(m['tools'])} tools offered"
+                                                  for m in app.mcp_client.listing()) or "none"),
             f"Program: {verify.SOURCE}\nConfiguration: {cfg.config_dir}\nData: {cfg.home}\nLogs: {cfg.log_dir}",
-            f"Dashboard: http://{cfg.get('dashboard.host')}:{cfg.get('dashboard.port')}",
+            "Dashboard: http://{}:{}".format(*container.dashboard_address(cfg)),
+            *(["Runs in a container: it looks after itself, not after the host, and only the folder /data stays. " + container.UPDATE] if container.inside() else []),
             f"Configuration problems: {len(cfg.problems)}. Waiting for approval: {len(app.approvals.listing())}. "
             f"Active memories: {app.db.scalar('SELECT COUNT(*) FROM memories WHERE status=?', ('active',))}. Backups: {len(list(cfg.dir('backups').glob('*.tar.gz')))}."])
 

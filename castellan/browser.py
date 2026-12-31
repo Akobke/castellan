@@ -9,11 +9,12 @@ import re
 import time
 from pathlib import Path
 
-from . import log
+from . import container, log
 from .db import new_id
 from .tools.registry import safe_name
 
 logger = log.get("browser")
+DRIVER = "On Debian and Ubuntu a library may be missing: sudo apt-get install libatomic1"
 
 # Numbers visible interactive elements so an agent can refer to them as [12].
 _SNAPSHOT = r"""
@@ -53,7 +54,8 @@ class Browser:
         if not self.cfg.get("browser.enabled"):
             return False, "disabled in settings"
         if importlib.util.find_spec("playwright") is None:
-            return False, "Playwright is not installed (pip install playwright && playwright install chromium)"
+            return False, ("this image has no browser; use the variant with one (docs/DOCKER.md)" if container.inside() else
+                           "Playwright is not installed (pip install playwright && playwright install chromium)")
         return True, "ready"
 
     async def _session(self, name: str) -> dict:
@@ -67,7 +69,10 @@ class Browser:
             from playwright.async_api import async_playwright
 
             if self._pw is None:
-                self._pw = await async_playwright().start()
+                try:
+                    self._pw = await async_playwright().start()
+                except Exception as exc:
+                    raise BrowserError(f"Playwright does not start: {exc}. {DRIVER}") from exc
             try:
                 context = await self._pw.chromium.launch_persistent_context(
                     str(self.cfg.dir("browser") / name), headless=self.cfg.get("browser.headless"),

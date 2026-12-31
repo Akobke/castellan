@@ -1,7 +1,7 @@
 """Who is asking, and what they may do. Every interface and every tool call goes through here.
 
-Only the owner is served. The owner is recognised by the immutable user ID of one of their Discord accounts, a dashboard session
-or the local command line; nothing in a prompt or a message changes that. Records of guests from earlier versions keep their
+Only the owner is served. The owner is recognised by the immutable user ID of one of their Discord accounts or of their
+Telegram account, a dashboard session or the local command line; nothing in a prompt or a message changes that. Records of guests from earlier versions keep their
 creator, `member:<id>`. Such a principal can start nothing and use nothing, which the checks below enforce.
 """
 from __future__ import annotations
@@ -46,6 +46,11 @@ class Access:
         if guild_id is not None and (not home or int(guild_id) != home):
             return None  # another server, even when the owner writes there
         return OWNER if int(user_id) in self.accounts() else None
+
+    def telegram(self, user_id: int, chat_type: str, chat_id: int) -> Principal | None:
+        """The principal behind a Telegram user ID, or None. Only the private chat with the paired account counts."""
+        owner = int(self.cfg.get("access.telegram_id") or 0)
+        return OWNER if owner and user_id == owner and chat_type == "private" and chat_id == owner else None
 
     def accounts(self) -> list[int]:
         """The owner's Discord accounts, the main one first."""

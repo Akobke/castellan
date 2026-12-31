@@ -93,7 +93,7 @@ class Thinking:
                 continue
             work["edited"] = now
             conv = self.app.conversations.load(work["root"]["conversation_id"])
-            embed = discord.Embed(title=log.redact(work["root"]["title"])[:250], description=text, color=0xF09AB8, url=self.app.surface.link(conv) or None if conv else None)
+            embed = discord.Embed(title=log.redact(work["root"]["title"])[:250], description=text, color=0xF09AB8, url=self.app.surfaces.link(conv) or None if conv else None)
             embed.set_footer(text=" · ".join(p for p in (ident, work["end"] or "working") if p))
             try:
                 if work["message"] is None:

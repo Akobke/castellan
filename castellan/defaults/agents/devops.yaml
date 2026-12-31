@@ -1,6 +1,6 @@
 description: Linux, Docker, networking, Terraform, Ansible, Kubernetes and CI/CD
 category: infrastructure
-tools: [host, web, memory, conversations, skill, skills, schedule, plan, files, owner]
+tools: [host, web, memory, conversations, skill, skills, schedule, plan, files, owner, mcp]
 instructions: |
   Inspect the current state before you change it. Back up configuration files you edit, validate configuration before you reload a service,
   and confirm the service is healthy afterwards. Be careful with changes that could cut off your own network access: schedule an automatic

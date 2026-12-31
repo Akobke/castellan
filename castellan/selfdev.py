@@ -14,7 +14,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import log, verify
+from . import container, log, verify
 from .db import new_id
 from .tools.host import child_env
 
@@ -27,6 +27,10 @@ class SelfDev:
         self.app, self.cfg, self.db = app, app.cfg, app.db
         self.source = SOURCE
         self.state_file = self.cfg.home / "run" / "update.json"
+
+    def _changeable(self) -> None:
+        if container.inside():
+            raise ValueError(container.UPDATE)
 
     async def _cmd(self, *cmd: str, cwd: Path | None = None, timeout: float = 900, env: dict | None = None) -> tuple[int, str]:
         proc = await asyncio.create_subprocess_exec(*cmd, cwd=cwd or self.source, env={**child_env(), **(env or {})}, stdin=asyncio.subprocess.DEVNULL,
@@ -52,6 +56,7 @@ class SelfDev:
         return path
 
     async def start(self) -> str:
+        self._changeable()
         if not self.cfg.get("self_update.enabled"):
             raise ValueError("self-update is disabled in settings")
         if not (self.source / ".git").exists():
@@ -62,11 +67,13 @@ class SelfDev:
         return f"Worktree {ident} is at {path}. Edit there, add tests, then call test and propose with id={ident}."
 
     async def test(self, ident: str) -> tuple[bool, str]:
+        self._changeable()
         path = self._tree(ident)
         code, out = await self._cmd(sys.executable, "-m", "pytest", "-q", "-x", cwd=path, env={"PYTHONPATH": str(path)})
         return code == 0, out[-6000:]
 
     async def propose(self, ident: str, summary: str) -> str:
+        self._changeable()
         if not summary.strip():
             raise ValueError("a summary is required")
         path = self._tree(ident)
@@ -89,6 +96,7 @@ class SelfDev:
 
     def prepare(self, previous: str, commit: str) -> None:
         """Save what a rollback needs and arm the guard that runs before every start."""
+        self._changeable()
         self.cfg.dir("run")
         copy = self.cfg.home / "run" / "pre-update.db"
         source, dest = sqlite3.connect(self.cfg.db_path), sqlite3.connect(copy)
@@ -111,6 +119,7 @@ class SelfDev:
 
     async def apply(self, actor: str) -> str:
         """Install the proposal. The caller restarts the service."""
+        self._changeable()
         proposal = self.db.setting("self_update.proposal")
         if not proposal:
             raise ValueError("there is no proposal to apply")
@@ -136,6 +145,7 @@ class SelfDev:
         return f"Installed {proposal['commit'][:10]}. A restart activates it; it rolls back by itself if it does not start."
 
     async def rollback(self, actor: str) -> str:
+        self._changeable()
         previous = self.db.setting("self_update.previous")
         if not previous:
             raise ValueError("there is no earlier version recorded")
@@ -150,7 +160,7 @@ class SelfDev:
 
     def mark_healthy(self) -> None:
         """Called once the service has run for a minute."""
-        if not self.state_file.exists():
+        if container.inside() or not self.state_file.exists():
             return
         state = json.loads(self.state_file.read_text())
         if state["state"] == "pending":
@@ -162,5 +172,7 @@ class SelfDev:
                             title="Self-update", event="self_update")
 
     def status(self) -> dict:
+        if container.inside():  # moved data may still tell of updates on the earlier machine
+            return {"proposal": None, "previous": None, "last": None, "note": container.UPDATE}
         return {"proposal": self.db.setting("self_update.proposal"), "previous": self.db.setting("self_update.previous"),
                 "last": json.loads(self.state_file.read_text()) if self.state_file.exists() else None}
